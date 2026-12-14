@@ -61,6 +61,7 @@ const TEXTS = {
     label: 'Label',
     stateFile: 'State file',
     off: 'off',
+    noLabel: 'none',
     lastWritten: 'written by this session at',
     notYet: 'not written by this session yet',
     figures: 'Latest figures',
@@ -117,6 +118,7 @@ const TEXTS = {
     label: 'Etichetta',
     stateFile: 'File di stato',
     off: 'spento',
+    noLabel: 'nessuna',
     lastWritten: 'scritto da questa sessione alle',
     notYet: 'non ancora scritto da questa sessione',
     figures: 'Ultimi dati',
@@ -458,7 +460,7 @@ function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
   const from = (src: Source) => (t.sources[src] ? ` (${t.sources[src]})` : '')
   const lines = [
     `${t.folder}: ${s.configDir} (${t.account}: ${s.account || t.noAccount})`,
-    `${t.label}: ${s.label ? `${s.label}, ${s.labelColor}${from(s.labelSource)}` : t.off}`,
+    `${t.label}: ${s.label ? `${s.label}, ${s.labelColor}${from(s.labelSource)}` : t.noLabel}`,
     `${t.stateFile}: ${
       s.statePath
         ? `${s.statePath}${from(s.stateSource)}, ${

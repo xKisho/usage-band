@@ -85,6 +85,18 @@ test(
   },
 )
 
+test('/usage-band says "none" when there is no label', { options: { language: 'it' } }, async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const answer = await $.command.run({
+    command: 'usage-band',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 100 },
+  })
+  expect('text' in answer ? answer.text : '').toContain('Etichetta: nessuna')
+})
+
 test('demo figures write no file', { options: { demo: true, stateFile: '~/limits.json' } }, async ($, on) => {
   const written: { path: string; data: string }[] = []
   engine(on, written)

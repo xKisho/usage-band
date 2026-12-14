@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `/usage-band` says "none" for a missing account tag instead of "off" ("nessuna" in Italian).
+
 ## [0.3.0] - 2026-12-14
 
 First public release.
@@ -19,4 +25,5 @@ First public release.
 - An optional confirmation before an agent starts while a window is past a threshold.
 - Demo figures, to try the look without real ones.
 
+[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/xKisho/usage-band/releases/tag/v0.3.0
