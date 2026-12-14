@@ -50,7 +50,7 @@ The screenshots use the `demo` option, which shows sample figures and marks the 
 
 Each bar has ten notches, one for every full 10% of the window. A bar is green, and by default turns yellow at 70% and red at 85%. The time after the 5-hour bar is when that window resets, in your local time.
 
-The figures are the ones Claude Code already receives with each reply, the same ones a custom status line gets. Since they arrive with replies, the row says it is waiting until the first one, unless a state file another session of the same account wrote can stand in: then it shows those figures with their age.
+The figures are the ones Claude Code already receives with each reply, the same ones a custom status line gets. Since they arrive with replies, the row says it is waiting until the first one, unless a state file another session of the same account wrote in the last week can stand in: then it shows those figures with their age. A window whose reset time has passed drops out of the row until new figures arrive.
 
 An optional guard (see "The limit guard") tells you, and Claude if you want, when a window crosses a threshold.
 
@@ -120,7 +120,7 @@ claude plugin configure usage-band@xkisho
 | `showModel` | `true` | Shows the model's name in the terminal. |
 | `warnAt` | `70` | Percentage at which a bar turns yellow. |
 | `alertAt` | `85` | Percentage at which a bar turns red. |
-| `stateFile` | empty | Path of a JSON file to keep up to date with the latest figures. `~` is your home folder and `{account}` the account's name (see below). Empty writes nothing. |
+| `stateFile` | empty | Path of a JSON file to keep up to date with the latest figures. `~` is your home folder and `{account}` the account's name (see below); a relative path goes under the home folder. Empty writes nothing. |
 | `guard` | `off` | The limit guard: `off`, `notify` (a toast for you) or `instruct` (the toast and a note for Claude). See below. |
 | `guardWarnAt` | `70` | Percentage at which the guard asks for shorter plans. |
 | `guardStopAt` | `85` | Percentage at which the guard asks to wrap up. |
@@ -141,6 +141,8 @@ Configuration folder: /home/you/.claude-work (account: work)
 Label: WORK, blue (from the environment)
 State file: /home/you/.claude-usage/work.json (from the options), written by this session at 18:02
 Latest figures: 5h 74% · 7d 41%
+Guard: instruct, 70% / 85%, agents 85%
+Estimate: on, threshold 20% of what is left
 ```
 
 The account's name comes from the folder: `.claude-work` is `work`, `.claude-studio` is `studio`, and the default `.claude` has none. Two option values use it. With `label` set to `auto`, the tag is that name in capitals (`WORK`), and the default folder shows no tag. In `stateFile`, `{account}` becomes that name, or `default` for the default folder.
@@ -231,7 +233,7 @@ With `notify` you get a toast. With `instruct` you get the toast, and Claude get
 
 Before the first reply the engine has no figures. If `stateFile` is set and the file was written by another session of the same configuration folder, the band and the guard use it, and the note says how old the figures are.
 
-`guardAgents` is the one hard stop, and it works with the guard off too: past its threshold, starting an agent opens a question, and the agent starts only if you say so. In a non-interactive run (`claude -p`, the SDK) nobody can answer, so it never asks there. If the mod itself fails, the agent starts.
+`guardAgents` is the one hard stop, and it works with the guard off too: past its threshold, starting an agent opens a question, and the agent starts only if you say so. Agents Claude starts together in one turn share the question; a yes holds for the rest of that turn, while after a no the next agent asks again. In a non-interactive run (`claude -p`, the SDK) nobody can answer, so it never asks there. If the mod itself fails, the agent starts.
 
 ## Cost estimates
 
@@ -247,7 +249,7 @@ Or give it a budget and let it plan:
 
 To make that possible, the band gives Claude three things:
 
-- with each request, a short note: how much of each limit is left, when it resets, and what the last requests of the session took in points and minutes;
+- with each request, a short note: how much of each limit is left, when it resets and how long until then, and what the last requests of the session took in points and minutes;
 - during long work, an update each time a limit rises two points, so it can keep to a budget;
 - one fixed line in its system prompt that says what to do with them: before work with several steps or done on its own, estimate its cost and duration and say it in one line; ask before starting when the estimate is above `estimateAskAt` (20%) of what is left, or would not fit before the reset; keep to a budget given in words.
 
@@ -273,7 +275,7 @@ With `stateFile` set, the mod rewrites that file whenever new figures arrive, so
 }
 ```
 
-The file changes only while a session of that account is open, so check `updatedAt` before trusting it. A window Claude Code does not report is `null`.
+The file changes only while a session of that account is open, so check `updatedAt` before trusting it, and a window whose `resetsAt` has passed has started again. A window Claude Code does not report is `null`.
 
 ## Uninstall
 

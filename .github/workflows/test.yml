@@ -17,8 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # The version the README says the mod is tested with: raise both together.
       - name: Install Claude Code
-        run: npm install --global @anthropic-ai/claude-code
+        run: npm install --global @anthropic-ai/claude-code@2.1.346
       - name: Validate
         run: claude plugin validate .
       - name: Test

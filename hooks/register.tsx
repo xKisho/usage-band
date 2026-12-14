@@ -55,6 +55,7 @@ const TEXTS = {
   en: {
     names: { five_hour: '5h', seven_day: '7d', spend_limit: 'spend' },
     waiting: 'limits: waiting for the first reply',
+    waitingNew: 'limits: waiting for new figures',
     demo: 'demo',
     locale: 'en-GB',
     command: 'Show which account folder, label and state file this session uses; "setup" asks and sets the main options',
@@ -98,7 +99,7 @@ const TEXTS = {
       'of the weekly limit"), plan within it, follow the updates, and stop with notes before going past it.',
     budgetNote: 'usage-band, limits now: {windows}. {history}',
     budgetWindow: '{window} {percent}% used, {left}% left',
-    budgetReset: ', resets {when}',
+    budgetReset: ', resets {when} (in {wait})',
     resetAt: 'at {time}',
     resetOn: 'on {day} at {time}',
     historyNone: 'No request of this session measured yet.',
@@ -139,6 +140,7 @@ const TEXTS = {
       },
       done: 'usage-band is set up:',
       refused: 'not changed: {reason}',
+      notFullPath: 'not a full path',
       cancelled: 'Setup stopped: nothing was changed.',
       noOne: 'Setup asks questions, so it needs an interactive session. Use /config, or claude plugin configure.',
       more: 'Colors, thresholds and the guard\'s texts are in /config. Type /usage-band to see what this session uses.',
@@ -147,6 +149,7 @@ const TEXTS = {
   it: {
     names: { five_hour: '5h', seven_day: '7g', spend_limit: 'spesa' },
     waiting: 'limiti: in attesa della prima risposta',
+    waitingNew: 'limiti: in attesa di dati nuovi',
     demo: 'prova',
     locale: 'it-IT',
     command: 'Mostra cartella dell\'account, etichetta e file di stato di questa sessione; "setup" chiede e imposta le opzioni principali',
@@ -191,7 +194,7 @@ const TEXTS = {
       'di superarlo.',
     budgetNote: 'usage-band, limiti adesso: {windows}. {history}',
     budgetWindow: '{window}: usato {percent}%, resta {left}%',
-    budgetReset: ', si azzera {when}',
+    budgetReset: ', si azzera {when} (tra {wait})',
     resetAt: 'alle {time}',
     resetOn: '{day} alle {time}',
     historyNone: 'Nessuna richiesta di questa sessione misurata finora.',
@@ -232,6 +235,7 @@ const TEXTS = {
       },
       done: 'usage-band è configurato:',
       refused: 'non cambiato: {reason}',
+      notFullPath: 'non è un percorso completo',
       cancelled: 'Configurazione interrotta: non è cambiato niente.',
       noOne: 'La configurazione fa domande, quindi serve una sessione interattiva. Usa /config o claude plugin configure.',
       more: 'Colori, soglie e testi della guardia sono in /config. Scrivi /usage-band per vedere cosa usa questa sessione.',
@@ -248,6 +252,8 @@ const FORECAST_MIN_PERCENT = 25
 const FORECAST_HORIZON_MS = 5 * 3_600_000
 // Past the stop threshold, a reset this close turns "wrap up" into "pause".
 const RESET_SOON_MS = 30 * 60_000
+// The state file stands in before the first reply only while it is younger than this.
+const STATE_FILE_MAX_AGE_MS = 7 * 24 * 3_600_000
 
 const SEGMENTS = 10
 const ORDER = ['five_hour', 'seven_day', 'spend_limit']
@@ -257,6 +263,7 @@ const DARK_BACKGROUNDS = ['blue', 'magenta', 'red']
 function settingsFrom(options: PluginOptions): Settings {
   const text = (v: unknown, d: string) => (typeof v === 'string' ? v : d)
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : d)
+  const guardStopAt = num(options.guardStopAt, 85)
   return {
     language: options.language === 'it' ? 'it' : 'en',
     label: text(options.label, '').trim(),
@@ -265,8 +272,9 @@ function settingsFrom(options: PluginOptions): Settings {
     warnAt: num(options.warnAt, 70),
     alertAt: num(options.alertAt, 85),
     guard: options.guard === 'notify' || options.guard === 'instruct' ? options.guard : 'off',
-    guardWarnAt: num(options.guardWarnAt, 70),
-    guardStopAt: num(options.guardStopAt, 85),
+    // A warning set above the stop would drop back under it at every reading and speak each time.
+    guardWarnAt: Math.min(num(options.guardWarnAt, 70), guardStopAt),
+    guardStopAt,
     guardWarnText: text(options.guardWarnText, '').trim(),
     guardStopText: text(options.guardStopText, '').trim(),
     guardAgents: options.guardAgents === 'warn' || options.guardAgents === 'stop' ? options.guardAgents : 'off',
@@ -280,6 +288,10 @@ function settingsFrom(options: PluginOptions): Settings {
     statePath: '',
     stateSource: 'none',
   }
+}
+
+function isFullPath(path: string) {
+  return /^([\\/]|[A-Za-z]:[\\/])/.test(path)
 }
 
 // ".claude-work" → "work", ".claude_studio" → "studio", ".claude" → "" (the default folder),
@@ -309,9 +321,9 @@ async function resolveSettings($: EngineInterface, base: Settings): Promise<Sett
   const labelSource: Source = label === '' ? 'none' : isAuto ? 'auto' : envLabel !== undefined ? 'environment' : 'options'
 
   const stateFile = (envState ?? base.stateFile).trim()
-  const statePath = stateFile
-    .replace(/\{account\}/g, account.toLowerCase() || 'default')
-    .replace(/^~(?=$|[\\/])/, home)
+  const expanded = stateFile.replace(/\{account\}/g, account.toLowerCase() || 'default').replace(/^~(?=$|[\\/])/, home)
+  // A relative path goes under the home folder: the engine would write it into each session's working folder.
+  const statePath = expanded === '' || isFullPath(expanded) || home === '' ? expanded : `${home}/${expanded}`
   const stateSource: Source = stateFile === '' ? 'none' : envState !== undefined ? 'environment' : 'options'
 
   return {
@@ -411,13 +423,15 @@ async function refresh($: EngineInterface, s: Settings, fresh: readonly Window[]
   } catch {
     /* no model name: draw without it */
   }
-  const previous = await read($, reading)
-  // Demo figures kept from before a reload never stand in for real ones.
-  const kept = previous && !previous.isDemo ? previous.windows : []
-  const windows = s.isDemo ? demoWindows() : sorted(fresh ?? kept)
-  const since = s.isDemo || fresh ? null : (previous?.since ?? null)
-  const next: Reading = { model, windows, isDemo: s.isDemo, hasReplied: replied || previous?.hasReplied === true, since }
-  await update($, reading, () => next)
+  // Built inside the update, so figures that arrive meanwhile are not overwritten with the ones before them.
+  let windows: Window[] = []
+  await update($, reading, previous => {
+    // Demo figures kept from before a reload never stand in for real ones.
+    const kept = previous && !previous.isDemo ? previous.windows : []
+    windows = s.isDemo ? demoWindows() : sorted(fresh ?? kept)
+    const since = s.isDemo || fresh ? null : (previous?.since ?? null)
+    return { model, windows, isDemo: s.isDemo, hasReplied: replied || previous?.hasReplied === true, since }
+  })
 
   if (!s.isDemo && s.statePath && fresh && fresh.length > 0) return writeStateFile($, s, model, windows)
   return false
@@ -438,14 +452,17 @@ async function fromStateFile($: EngineInterface, s: Settings) {
     const sameFolder = String(body.configDir ?? '').toLowerCase() === s.configDir.toLowerCase()
     if (!sameFolder || isNaN(at) || !Array.isArray(body.windows)) return null
     const now = await $.clock.now()
+    if (now - at > STATE_FILE_MAX_AGE_MS) return null // a window without a reset time would stand forever
     const windows: Window[] = []
     for (const w of body.windows) {
-      if (typeof w.kind !== 'string' || typeof w.usedPercent !== 'number') continue
+      // Only a window's name and a finite figure: what the file holds ends up in notes Claude reads.
+      if (typeof w.kind !== 'string' || !/^[a-z_]{1,40}$/.test(w.kind)) continue
+      if (typeof w.usedPercent !== 'number' || !Number.isFinite(w.usedPercent) || w.usedPercent < 0 || w.usedPercent > 1000) continue
       const resetsAt = typeof w.resetsAt === 'string' ? w.resetsAt : undefined
-      if (resetsAt && Date.parse(resetsAt) <= now) continue // that window has started again
       windows.push(resetsAt ? { kind: w.kind, percentUsed: w.usedPercent, resetsAt } : { kind: w.kind, percentUsed: w.usedPercent })
     }
-    return windows.length > 0 ? { windows: sorted(windows), at } : null
+    const held = current(windows, now) // a window that has reset since has started again
+    return held.length > 0 ? { windows: sorted(held), at } : null
   } catch {
     return null // no file yet, or not one of ours
   }
@@ -455,9 +472,16 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (all, key: string) => values[key] ?? all)
 }
 
-function duration(ms: number) {
-  const minutes = Math.max(1, Math.round(ms / 60_000))
-  return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`
+// "12 min", "3 h". `round` is Math.floor for a wait, so a reset in 2 h 31 min is not given as 3 h.
+function duration(ms: number, round: (n: number) => number = Math.round) {
+  const minutes = Math.max(1, round(ms / 60_000))
+  return minutes < 120 ? `${minutes} min` : `${round(minutes / 60)} h`
+}
+
+// Two reset times are the same when they are the same instant, within a minute, however they are written.
+function sameReset(a: string | null | undefined, b: string | null | undefined) {
+  if (!a || !b) return !a && !b
+  return Math.abs(Date.parse(a) - Date.parse(b)) <= 60_000 || a === b
 }
 
 // The guard's look at a reading: what each window crossed since it last spoke. Answers the notes to give,
@@ -473,7 +497,7 @@ async function guardNotes($: EngineInterface, s: Settings, windows: readonly Win
     const resetsAt = w.resetsAt ?? null
     const old = marks[w.kind]
     const mark: GuardMark =
-      old && old.resetsAt === resetsAt ? { ...old } : { resetsAt, level: 0, hasForecast: false, baseAt: at, basePercent: percent }
+      old && sameReset(old.resetsAt, resetsAt) ? { ...old } : { resetsAt, level: 0, hasForecast: false, baseAt: at, basePercent: percent }
     if (percent < s.guardWarnAt) mark.level = 0 // fell back under: speak again next time
 
     const level = percent >= s.guardStopAt ? 2 : percent >= s.guardWarnAt ? 1 : 0
@@ -580,17 +604,26 @@ function historyText(t: Texts, windows: readonly Window[], history: readonly Req
   })
 }
 
-// The note that comes with each request: what is left of each window, when it resets, and what recent requests took.
-function budgetNote(t: Texts, windows: readonly Window[], history: readonly RequestCost[], now: number) {
+// The note that comes with each request: what is left of each window, when it resets and how long until then
+// (Claude knows the date, not the time), and what recent requests took. `since`: when figures taken from the
+// state file were written, null for live ones.
+function budgetNote(t: Texts, windows: readonly Window[], history: readonly RequestCost[], now: number, since: number | null) {
   const parts = windows.map(w => {
     const percent = Math.round(w.percentUsed)
     const when = resetWhen(w.resetsAt, t, now)
+    const wait = when ? duration(Date.parse(w.resetsAt ?? '') - now, Math.floor) : ''
     return (
       fill(t.budgetWindow, { window: windowName(t.windows, w.kind), percent: String(percent), left: String(Math.max(0, 100 - percent)) }) +
-      (when ? fill(t.budgetReset, { when }) : '')
+      (when ? fill(t.budgetReset, { when, wait }) : '')
     )
   })
-  return fill(t.budgetNote, { windows: parts.join('; '), history: historyText(t, windows, history) })
+  const age = since !== null && now - since >= 60_000 ? fill(t.dataAge, { age: duration(now - since) }) : ''
+  return fill(t.budgetNote, { windows: parts.join('; ') + age, history: historyText(t, windows, history) })
+}
+
+// The windows whose figures still hold: one past its reset has started again, and its figures come with the next reply.
+function current(windows: readonly Window[], now: number) {
+  return windows.filter(w => !w.resetsAt || !(Date.parse(w.resetsAt) <= now)) // an unreadable reset time keeps the window
 }
 
 // Counts the cost of the request that ended, now that its last figures are in. Windows that reset meanwhile are left out.
@@ -601,7 +634,7 @@ async function settle($: EngineInterface) {
   const cost: Record<string, number> = {}
   for (const w of (await read($, reading))?.windows ?? []) {
     const from = start.percents[w.kind]
-    if (from !== undefined && start.resets[w.kind] === (w.resetsAt ?? null)) cost[w.kind] = Math.max(0, Math.round(w.percentUsed) - from)
+    if (from !== undefined && sameReset(start.resets[w.kind], w.resetsAt)) cost[w.kind] = Math.max(0, Math.round(w.percentUsed) - from)
   }
   const history = [...l.history, { cost, ms: start.ms }].slice(-HISTORY_SIZE)
   await update($, ledger, () => ({ start: null, history }))
@@ -611,7 +644,7 @@ async function settle($: EngineInterface) {
 async function progress($: EngineInterface, t: Texts, windows: readonly Window[]) {
   const start = (await read($, ledger)).start
   if (!start || start.ms !== undefined) return
-  const same = windows.filter(w => start.percents[w.kind] !== undefined && start.resets[w.kind] === (w.resetsAt ?? null))
+  const same = windows.filter(w => start.percents[w.kind] !== undefined && sameReset(start.resets[w.kind], w.resetsAt))
   const rose = same.some(w => Math.round(w.percentUsed) - (start.noted[w.kind] ?? 0) >= PROGRESS_STEP)
   if (!rose) return
   const now = await $.clock.now()
@@ -635,7 +668,7 @@ async function progress($: EngineInterface, t: Texts, windows: readonly Window[]
 }
 
 // The answer of /usage-band: what this session runs with, so a setup across accounts can be checked.
-function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
+function report(s: Settings, r: Reading | null, lastWritten: Date | null, now: number) {
   const t = TEXTS[s.language]
   const from = (src: Source) => (t.sources[src] ? ` (${t.sources[src]})` : '')
   const lines = [
@@ -649,8 +682,8 @@ function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
         : t.off
     }`,
   ]
-  const figures = (r?.windows ?? []).map(w => `${windowName(t.names, w.kind)} ${Math.round(w.percentUsed)}%`).join(' · ')
-  const age = r?.since ? ` (${t.ago(duration(Date.now() - r.since))})` : ''
+  const figures = current(r?.windows ?? [], now).map(w => `${windowName(t.names, w.kind)} ${Math.round(w.percentUsed)}%`).join(' · ')
+  const age = r?.since ? ` (${t.ago(duration(now - r.since))})` : ''
   lines.push(`${t.figures}: ${figures ? figures + age : t.none}`)
   lines.push(
     `${t.guard}: ${s.guard === 'off' ? t.off : `${s.guard}, ${s.guardWarnAt}% / ${s.guardStopAt}%`}` +
@@ -672,7 +705,7 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
   const ask = (question: string, options: string[]) => $.ui.ask(question, { options, header: 'usage-band' })
   const values = { warn: String(s.guardWarnAt), stop: String(s.guardStopAt) }
   // Each answer: the option it sets, the value written, and the words the summary shows for it.
-  const answers: { field: keyof (typeof TEXTS)['en']['setup']['fields']; value: string | boolean; shown: string }[] = []
+  const answers: { field: keyof (typeof TEXTS)['en']['setup']['fields']; value: string | boolean | null; shown: string }[] = []
   let language = s.language
   try {
     const lang = await ask('Language of the band? / Lingua della riga?', ['English', 'Italiano'])
@@ -684,8 +717,10 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
     const labelValue = label === u.labelNone ? '' : label === u.labelAuto ? 'auto' : label
     answers.push({ field: 'label', value: labelValue, shown: labelValue === '' || labelValue === 'auto' ? label : labelValue })
 
+    // A typed path counts only when it is a full one; anything else leaves the option as it was (null).
     const state = (await ask(u.state, [u.stateOff, SETUP_STATE_FILE])).trim()
-    answers.push({ field: 'stateFile', value: state === u.stateOff ? '' : state, shown: state })
+    const stateValue = state === u.stateOff ? '' : /^~[\\/]/.test(state) || isFullPath(state) ? state : null
+    answers.push({ field: 'stateFile', value: stateValue, shown: state })
 
     const guardLabels: Record<GuardMode, string> = { off: u.guardOff, notify: u.guardNotify, instruct: u.guardInstruct }
     const guard = await ask(fill(u.guard, values), Object.values(guardLabels))
@@ -718,9 +753,9 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
   const lines: string[] = [t.setup.done]
   for (const { field, value, shown } of answers) {
     const key = keys.find(k => k.startsWith('usage-band') && k.endsWith(`.${field}`)) ?? `usage-band.${field}`
-    let deny = ''
+    let deny = value === null ? t.setup.notFullPath : ''
     try {
-      deny = (await $.config.set({ key, value })).deny ?? ''
+      if (value !== null) deny = (await $.config.set({ key, value })).deny ?? ''
     } catch (err) {
       deny = err instanceof Error ? err.message : String(err)
     }
@@ -736,6 +771,9 @@ export const register: Register = (on, options) => {
   const t = TEXTS[s.language]
   let lastWritten: Date | null = null
   let isInteractive = true
+  // The main loop's turn in progress, and the answer to the agent question asked in it.
+  let mainTurn = ''
+  let agentAnswer: { turnId: string; isYes: Promise<boolean> } | null = null
   const wrote = (isWritten: boolean) => {
     if (isWritten) lastWritten = new Date()
   }
@@ -787,21 +825,26 @@ export const register: Register = (on, options) => {
     if (!s.isEstimating || e.command || e.turnId) return next(e)
     await settle($)
     const r = await read($, reading)
-    if (!r || r.isDemo || r.windows.length === 0) return next(e)
-    const note = budgetNote(t, r.windows, (await read($, ledger)).history, await $.clock.now())
+    const now = await $.clock.now()
+    const windows = current(r?.windows ?? [], now)
+    if (!r || r.isDemo || windows.length === 0) return next(e)
+    const note = budgetNote(t, windows, (await read($, ledger)).history, now, r.since)
     return next({ ...e, context: [...(e.context ?? []), note] })
   }).catch(($, e, next) => next(e)) // a band that fails never holds a prompt back
 
   // Where each window stood when the request began, so its cost can be counted.
   on('turn.start', async ($, e, next) => {
     const result = await next(e)
+    if (!e.agentId) mainTurn = e.turnId
     if (!s.isEstimating || e.agentId) return result
     await settle($)
     const r = await read($, reading)
     if (!r || r.isDemo) return result
     const percents: Record<string, number> = {}
     const resets: Record<string, string | null> = {}
-    for (const w of r.windows) {
+    // Figures from the state file may be hours old: counted from them, the request would take in all the use
+    // made elsewhere since. Such a request is left out of the points, as one with no figures is.
+    for (const w of r.since === null ? r.windows : []) {
       percents[w.kind] = Math.round(w.percentUsed)
       resets[w.kind] = w.resetsAt ?? null
     }
@@ -811,28 +854,31 @@ export const register: Register = (on, options) => {
   })
 
   // The optional confirmation before an agent starts past a threshold: the person decides, not the band.
+  // Agents started in the same turn share one question: started together, they would each ask it. A yes holds
+  // for the rest of the turn; a no only for the agents that asked with it, so a later try asks again.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
+    if (s.guardAgents === 'off' || !isInteractive) return next(e)
     const r = await read($, reading)
     const limit = s.guardAgents === 'stop' ? s.guardStopAt : s.guardWarnAt
-    const worst = (r?.windows ?? []).reduce<Window | null>((a, w) => (!a || w.percentUsed > a.percentUsed ? w : a), null)
-    if (s.guardAgents === 'off' || !isInteractive || !r || r.isDemo || !worst || Math.round(worst.percentUsed) < limit) {
-      return next(e)
-    }
+    const windows = current(r?.windows ?? [], await $.clock.now())
+    const worst = windows.reduce<Window | null>((a, w) => (!a || w.percentUsed > a.percentUsed ? w : a), null)
+    if (!r || r.isDemo || !worst || Math.round(worst.percentUsed) < limit) return next(e)
     const values = { window: windowName(t.windows, worst.kind), percent: String(Math.round(worst.percentUsed)) }
-    let answer = ''
-    try {
-      answer = await $.ui.ask(fill(t.agentAsk, values), { options: [t.agentYes, t.agentNo], header: 'usage-band' })
-    } catch {
-      /* dismissed: the agent does not start */
+    if (agentAnswer?.turnId !== mainTurn) {
+      const asked = $.ui.ask(fill(t.agentAsk, values), { options: [t.agentYes, t.agentNo], header: 'usage-band' })
+      agentAnswer = { turnId: mainTurn, isYes: asked.then(a => a === t.agentYes, () => false) } // dismissed: no
     }
-    return answer === t.agentYes ? next(e) : { deny: fill(t.agentDenied, values) }
+    const shared = agentAnswer
+    if (await shared.isYes) return next(e)
+    if (agentAnswer === shared) agentAnswer = null
+    return { deny: fill(t.agentDenied, values) }
   }).catch(($, e, next) => next(e)) // a band that fails never holds an agent back
 
   on('command.run', { command: 'usage-band' }, async ($, e) => ({
     text:
       e.args.trim().toLowerCase() === 'setup'
         ? await setup($, s, isInteractive)
-        : report(s, await read($, reading), lastWritten),
+        : report(s, await read($, reading), lastWritten, await $.clock.now()),
     isTextDisplayOnly: true,
   }))
 
@@ -867,7 +913,9 @@ export const register: Register = (on, options) => {
     const showLabel = isTerminal && s.label !== ''
     const showModel = isTerminal && s.showModel && r.model !== ''
     const color = (p: number) => (p >= s.alertAt ? 'error' : p >= s.warnAt ? 'warning' : 'success')
-    const age = r.since !== null && r.windows.length > 0 ? t.ago(duration((await $.clock.now()) - r.since)) : ''
+    const now = await $.clock.now()
+    const windows = current(r.windows, now)
+    const age = r.since !== null && windows.length > 0 ? t.ago(duration(now - r.since)) : ''
 
     return (
       <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
@@ -886,8 +934,8 @@ export const register: Register = (on, options) => {
             {r.isDemo ? <Text dimColor>({t.demo})</Text> : null}
           </Box>
         ) : null}
-        {r.windows.length === 0 ? <Text dimColor>{t.waiting}</Text> : null}
-        {r.windows.map(w => {
+        {windows.length === 0 ? <Text dimColor>{r.hasReplied ? t.waitingNew : t.waiting}</Text> : null}
+        {windows.map(w => {
           const p = Math.round(w.percentUsed)
           const full = notches(p)
           const time = w.kind === 'five_hour' ? resetTime(w.resetsAt, t.locale) : ''
