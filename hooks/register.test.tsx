@@ -458,11 +458,12 @@ test('/usage-band setup asks five questions and writes the answers through /conf
     ['usage-band@xkisho.guardAgents', 'stop'],
   ])
   expect(text).toContain('usage-band è configurato:')
-  expect(text).toContain('guardAgents: stop')
+  expect(text).toContain('Etichetta: Dal nome della cartella')
+  expect(text).toContain('Conferma prima degli agenti: Soglia di stop (85%)')
 })
 
 test('setup takes a typed label and keeps the current value for an answer it does not know', { options: { guard: 'notify' } }, async ($, on) => {
-  const g = setupEngine(on, ['English', 'HOME', 'No', 'something else', 'Never'])
+  const g = setupEngine(on, ['English', 'HOME', 'No file', 'something else', 'Never'])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const text = await runSetup($)
   expect(g.sets).toEqual([
@@ -472,7 +473,9 @@ test('setup takes a typed label and keeps the current value for an answer it doe
     ['usage-band@xkisho.guard', 'notify'],
     ['usage-band@xkisho.guardAgents', 'off'],
   ])
-  expect(text).toContain('stateFile: off')
+  expect(text).toContain('Account tag: HOME')
+  expect(text).toContain('State file: No file')
+  expect(text).toContain('Guard: A toast for me')
 })
 
 test('a setup closed halfway changes nothing', async ($, on) => {

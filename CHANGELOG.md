@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- The `/usage-band setup` summary names each option and the choice in words, as the questions did, instead of the raw values.
+
 ### Fixed
 
 - The guard's forecast no longer speaks just after a reset: it now waits for half an hour of figures and the window at 25% or more.

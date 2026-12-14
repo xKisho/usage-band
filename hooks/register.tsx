@@ -90,15 +90,22 @@ const TEXTS = {
       labelNone: 'None',
       labelAuto: 'From the folder name',
       state: 'Keep a state file with the latest figures, for scripts and agents?',
-      stateOff: 'No',
+      stateOff: 'No file',
       guard: 'Should the band speak up when a limit crosses {warn}% and {stop}%?',
-      guardOff: 'No',
+      guardOff: 'No warnings',
       guardNotify: 'A toast for me',
       guardInstruct: 'A toast, and a note for Claude',
       agents: 'Ask before an agent starts while a limit is high?',
       agentsOff: 'Never',
       agentsWarn: 'Warning threshold ({warn}%)',
       agentsStop: 'Stop threshold ({stop}%)',
+      fields: {
+        language: 'Language',
+        label: 'Account tag',
+        stateFile: 'State file',
+        guard: 'Guard',
+        guardAgents: 'Ask before agents',
+      },
       done: 'usage-band is set up:',
       refused: 'not changed: {reason}',
       cancelled: 'Setup stopped: nothing was changed.',
@@ -147,15 +154,22 @@ const TEXTS = {
       labelNone: 'Nessuna',
       labelAuto: 'Dal nome della cartella',
       state: 'Tenere un file di stato con gli ultimi dati, per script e agenti?',
-      stateOff: 'No',
+      stateOff: 'Nessun file',
       guard: 'La riga deve avvisare quando un limite supera una soglia ({warn}% e {stop}%)?',
-      guardOff: 'No',
+      guardOff: 'Nessun avviso',
       guardNotify: 'Un avviso per me',
       guardInstruct: 'Un avviso e una nota per Claude',
       agents: 'Chiedere prima di avviare un agente quando un limite è alto?',
       agentsOff: 'Mai',
       agentsWarn: 'Soglia di avviso ({warn}%)',
       agentsStop: 'Soglia di stop ({stop}%)',
+      fields: {
+        language: 'Lingua',
+        label: 'Etichetta',
+        stateFile: 'File di stato',
+        guard: 'Guardia',
+        guardAgents: 'Conferma prima degli agenti',
+      },
       done: 'usage-band è configurato:',
       refused: 'non cambiato: {reason}',
       cancelled: 'Configurazione interrotta: non è cambiato niente.',
@@ -498,29 +512,35 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
   if (!isInteractive) return TEXTS[s.language].setup.noOne
   const ask = (question: string, options: string[]) => $.ui.ask(question, { options, header: 'usage-band' })
   const values = { warn: String(s.guardWarnAt), stop: String(s.guardStopAt) }
-  const answers: [string, string][] = []
+  // Each answer: the option it sets, the value written, and the words the summary shows for it.
+  const answers: { field: keyof (typeof TEXTS)['en']['setup']['fields']; value: string; shown: string }[] = []
   let language = s.language
   try {
     const lang = await ask('Language of the band? / Lingua della riga?', ['English', 'Italiano'])
     language = lang === 'Italiano' ? 'it' : lang === 'English' ? 'en' : s.language
-    answers.push(['language', language])
+    answers.push({ field: 'language', value: language, shown: language === 'it' ? 'Italiano' : 'English' })
     const u = TEXTS[language].setup
 
     const label = (await ask(u.label, [u.labelNone, u.labelAuto])).trim()
-    answers.push(['label', label === u.labelNone ? '' : label === u.labelAuto ? 'auto' : label])
+    const labelValue = label === u.labelNone ? '' : label === u.labelAuto ? 'auto' : label
+    answers.push({ field: 'label', value: labelValue, shown: labelValue === '' || labelValue === 'auto' ? label : labelValue })
 
     const state = (await ask(u.state, [u.stateOff, SETUP_STATE_FILE])).trim()
-    answers.push(['stateFile', state === u.stateOff ? '' : state])
+    answers.push({ field: 'stateFile', value: state === u.stateOff ? '' : state, shown: state })
 
-    const guard = await ask(fill(u.guard, values), [u.guardOff, u.guardNotify, u.guardInstruct])
-    const guards: Record<string, GuardMode> = { [u.guardOff]: 'off', [u.guardNotify]: 'notify', [u.guardInstruct]: 'instruct' }
-    answers.push(['guard', guards[guard] ?? s.guard])
+    const guardLabels: Record<GuardMode, string> = { off: u.guardOff, notify: u.guardNotify, instruct: u.guardInstruct }
+    const guard = await ask(fill(u.guard, values), Object.values(guardLabels))
+    const guardValue = (Object.keys(guardLabels) as GuardMode[]).find(k => guardLabels[k] === guard) ?? s.guard
+    answers.push({ field: 'guard', value: guardValue, shown: guardLabels[guardValue] })
 
-    const warn = fill(u.agentsWarn, values)
-    const stop = fill(u.agentsStop, values)
-    const agents = await ask(u.agents, [u.agentsOff, warn, stop])
-    const gates: Record<string, AgentGate> = { [u.agentsOff]: 'off', [warn]: 'warn', [stop]: 'stop' }
-    answers.push(['guardAgents', gates[agents] ?? s.guardAgents])
+    const gateLabels: Record<AgentGate, string> = {
+      off: u.agentsOff,
+      warn: fill(u.agentsWarn, values),
+      stop: fill(u.agentsStop, values),
+    }
+    const agents = await ask(u.agents, Object.values(gateLabels))
+    const gateValue = (Object.keys(gateLabels) as AgentGate[]).find(k => gateLabels[k] === agents) ?? s.guardAgents
+    answers.push({ field: 'guardAgents', value: gateValue, shown: gateLabels[gateValue] })
   } catch {
     return TEXTS[language].setup.cancelled
   }
@@ -533,7 +553,7 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
     /* no list: try the usual key */
   }
   const lines: string[] = [t.setup.done]
-  for (const [field, value] of answers) {
+  for (const { field, value, shown } of answers) {
     const key = keys.find(k => k.startsWith('usage-band') && k.endsWith(`.${field}`)) ?? `usage-band.${field}`
     let deny = ''
     try {
@@ -541,7 +561,7 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
     } catch (err) {
       deny = err instanceof Error ? err.message : String(err)
     }
-    lines.push(`  ${field}: ${value === '' ? t.off : value}${deny ? ` (${fill(t.setup.refused, { reason: deny })})` : ''}`)
+    lines.push(`  ${t.setup.fields[field]}: ${shown}${deny ? ` (${fill(t.setup.refused, { reason: deny })})` : ''}`)
   }
   lines.push(t.setup.more)
   return lines.join('\n')
