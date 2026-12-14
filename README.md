@@ -9,6 +9,7 @@ Your Claude Code usage limits in a row above the prompt, always in sight, and an
 
 - **See the 5-hour and 7-day windows at a glance**, with the reset time, in the terminal, the desktop app's Code tab and VS Code. No need to open `/usage`.
 - **Let Claude know too.** From 70% the guard asks Claude for shorter plans, from 85% to wrap up, and it can ask you before an agent starts.
+- **Size the work before it starts.** Ask for tasks A to C and Claude estimates the points and the time, and suggests what fits; give it a budget such as "stay under 30% of the weekly limit" and it plans within it.
 - **Nothing leaves your machine.** The figures are the ones Claude Code already receives with each reply; the mod makes no network calls and never reads your credentials.
 
 ## Quick start
@@ -17,7 +18,7 @@ Your Claude Code usage limits in a row above the prompt, always in sight, and an
 claude plugin install usage-band --marketplace xKisho/usage-band
 ```
 
-Then type `/usage-band setup` in a session and answer five questions. That is all; the rest of this page is for when you want more.
+Then type `/usage-band setup` in a session and answer six questions. That is all; the rest of this page is for when you want more.
 
 ## What it shows
 
@@ -67,7 +68,7 @@ Then, in a session, type:
 /usage-band setup
 ```
 
-It asks five questions (language, the account tag, the state file, the guard, and the confirmation before agents) and writes your answers as `/config` would, all at once at the end: closing a question halfway changes nothing. It needs an interactive session. Colors, thresholds and the guard's texts stay in `/config`. With accounts that share one `settings.json`, the answers apply to all of them (see "More than one account").
+It asks six questions (language, the account tag, the state file, the guard, the confirmation before agents, and cost estimates) and writes your answers as `/config` would, all at once at the end: closing a question halfway changes nothing. It needs an interactive session. Colors, thresholds and the guard's texts stay in `/config`. With accounts that share one `settings.json`, the answers apply to all of them (see "More than one account").
 
 ## Installing with Claude
 
@@ -78,7 +79,7 @@ You can also ask Claude Code to do it, for example:
 If you are Claude, or another agent, installing this mod for someone:
 
 1. Ask before installing: a mod is code that runs in each of their sessions.
-2. Ask how they keep their accounts apart, using the cases under "More than one account": a single account, one configuration folder per account (and which folders), accounts that share one `settings.json`, or switching with `/login`. Ask too which language they want (`en` or `it`), whether they want a state file, and whether they want the guard (`notify` or `instruct`) and the confirmation before agents.
+2. Ask how they keep their accounts apart, using the cases under "More than one account": a single account, one configuration folder per account (and which folders), accounts that share one `settings.json`, or switching with `/login`. Ask too which language they want (`en` or `it`), whether they want a state file, whether they want the guard (`notify` or `instruct`) and the confirmation before agents, and whether Claude should estimate larger work (`estimate`).
 3. Install it from each account that should show the band, with `CLAUDE_CONFIG_DIR` set as they set it to start that account, and pass their choices with `--config`. For example:
 
    ```
@@ -112,6 +113,8 @@ claude plugin configure usage-band@xkisho
 | `guardWarnText` | empty | Your own text for the warning note; `{window}`, `{percent}` and `{reset}` are filled in. Empty uses the built-in one. |
 | `guardStopText` | empty | Your own text for the stop note, with the same placeholders. |
 | `guardAgents` | `off` | Asks you before an agent starts while a window is past a threshold: `warn`, `stop`, or `off`. |
+| `estimate` | `false` | Cost estimates before large work: Claude gets what is left of each limit and what recent requests took, and estimates before it starts. See below. |
+| `estimateAskAt` | `20` | Claude asks before starting work it estimates above this share of what is left of a limit. |
 | `demo` | `false` | Shows made-up figures (74% and 41%) so you can try the look. It writes no state file. |
 
 ## More than one account
@@ -215,6 +218,26 @@ With `notify` you get a toast. With `instruct` you get the toast, and Claude get
 Before the first reply the engine has no figures. If `stateFile` is set and the file was written by another session of the same configuration folder, the band and the guard use it, and the note says how old the figures are.
 
 `guardAgents` is the one hard stop, and it works with the guard off too: past its threshold, starting an agent opens a question, and the agent starts only if you say so. In a non-interactive run (`claude -p`, the SDK) nobody can answer, so it never asks there. If the mod itself fails, the agent starts.
+
+## Cost estimates
+
+Off by default. With `estimate` on, you can ask for a batch of work and let Claude size it first:
+
+> Do tasks A to C on your own, without stopping.
+
+> I estimate about 10 points of the 5-hour limit and 3 hours for all three. You have 25 points left before the 17:10 reset, so A and B fit and C would be close. Start with A and B?
+
+Or give it a budget and let it plan:
+
+> Do as many of the open tasks as you can, but stay under 30% of the weekly limit.
+
+To make that possible, the band gives Claude three things:
+
+- with each request, a short note: how much of each limit is left, when it resets, and what the last requests of the session took in points and minutes;
+- during long work, an update each time a limit rises two points, so it can keep to a budget;
+- one fixed line in its system prompt that says what to do with them: before work with several steps or done on its own, estimate its cost and duration and say it in one line; ask before starting when the estimate is above `estimateAskAt` (20%) of what is left, or would not fit before the reset; keep to a budget given in words.
+
+The estimate is Claude's judgment of how big the work is, measured against real figures. The limits move in whole points, so small requests show as +0, and the history needs a few requests before it says much. The figures are the account's, so work in another session of the same account counts too. The notes are a few dozen tokens each and do not break the prompt cache.
 
 ## The state file
 

@@ -410,7 +410,7 @@ function setupEngine(on: On, replies: (string | null)[]) {
   const sets: [string, unknown][] = []
   engine(on, [])
   on('config.list', () => ({
-    value: ['language', 'label', 'stateFile', 'guard', 'guardAgents'].map(f => ({
+    value: ['language', 'label', 'stateFile', 'guard', 'guardAgents', 'estimate'].map(f => ({
       key: `usage-band@xkisho.${f}`,
       label: f,
       kind: 'text',
@@ -443,12 +443,12 @@ const runSetup = async ($: Engine) => {
   return 'text' in answer ? (answer.text ?? '') : ''
 }
 
-test('/usage-band setup asks five questions and writes the answers through /config', async ($, on) => {
-  const g = setupEngine(on, ['Italiano', 'Dal nome della cartella', '~/.claude-usage/{account}.json', 'Un avviso e una nota per Claude', 'Soglia di stop (85%)'])
+test('/usage-band setup asks six questions and writes the answers through /config', async ($, on) => {
+  const g = setupEngine(on, ['Italiano', 'Dal nome della cartella', '~/.claude-usage/{account}.json', 'Un avviso e una nota per Claude', 'Soglia di stop (85%)', 'Sì, stima'])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const text = await runSetup($)
 
-  expect(g.asked.length).toBe(5)
+  expect(g.asked.length).toBe(6)
   expect(g.asked[1]).toBe('Quale etichetta mostra la riga per prima, nel terminale?')
   expect(g.sets).toEqual([
     ['usage-band@xkisho.language', 'it'],
@@ -456,6 +456,7 @@ test('/usage-band setup asks five questions and writes the answers through /conf
     ['usage-band@xkisho.stateFile', '~/.claude-usage/{account}.json'],
     ['usage-band@xkisho.guard', 'instruct'],
     ['usage-band@xkisho.guardAgents', 'stop'],
+    ['usage-band@xkisho.estimate', true],
   ])
   expect(text).toContain('usage-band è configurato:')
   expect(text).toContain('Etichetta: Dal nome della cartella')
@@ -463,7 +464,7 @@ test('/usage-band setup asks five questions and writes the answers through /conf
 })
 
 test('setup takes a typed label and keeps the current value for an answer it does not know', { options: { guard: 'notify' } }, async ($, on) => {
-  const g = setupEngine(on, ['English', 'HOME', 'No file', 'something else', 'Never'])
+  const g = setupEngine(on, ['English', 'HOME', 'No file', 'something else', 'Never', 'No estimates'])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const text = await runSetup($)
   expect(g.sets).toEqual([
@@ -472,6 +473,7 @@ test('setup takes a typed label and keeps the current value for an answer it doe
     ['usage-band@xkisho.stateFile', ''],
     ['usage-band@xkisho.guard', 'notify'],
     ['usage-band@xkisho.guardAgents', 'off'],
+    ['usage-band@xkisho.estimate', false],
   ])
   expect(text).toContain('Account tag: HOME')
   expect(text).toContain('State file: No file')
@@ -494,4 +496,80 @@ test('setup asks nothing in a non-interactive run', async ($, on) => {
   expect(g.asked).toEqual([])
   expect(g.sets).toEqual([])
   expect(text).toContain('needs an interactive session')
+})
+// The estimate's tests: a request's start and end, the figures in between, and the notes Claude got.
+function estimating(on: On, start: { kind: string; percentUsed: number; resetsAt?: string }[]) {
+  const g = guarded(on, start)
+  const contexts: (readonly string[])[] = []
+  on('prompt.submit', (_, e) => {
+    contexts.push(e.context ?? [])
+    return { text: e.text }
+  })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  return { ...g, contexts }
+}
+
+const FIVE = (p: number) => ({ kind: 'five_hour', percentUsed: p, resetsAt: at(T0 + 3 * 60 * MIN) })
+const SEVEN = (p: number) => ({ kind: 'seven_day', percentUsed: p, resetsAt: at(T0 + 60 * 60 * MIN) })
+const ask = ($: Engine, text = 'Do tasks A to C on your own') => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+const request = async ($: Engine, g: ReturnType<typeof estimating>, turnId: string, minutes: number, to: number) => {
+  await $.turn.start({ text: 'Do tasks A to C on your own', turnId })
+  await g.clock.advance(minutes * MIN)
+  await measure($, [FIVE(to), SEVEN(57)])
+  await $.turn.complete({ answer: 'done', durationMs: minutes * MIN, isAborted: false, turnId, reason: 'answer' })
+}
+
+test('the estimate is off unless asked for', async ($, on) => {
+  const g = estimating(on, [FIVE(40), SEVEN(57)])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await ask($)
+  expect(g.contexts).toEqual([[]])
+  const { sections } = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+  expect(sections.some(x => x.id === 'usage-band:estimate')).toBe(false)
+})
+
+test('each request tells Claude what is left, and the prompt says how to estimate', { options: { estimate: true } }, async ($, on) => {
+  const g = estimating(on, [FIVE(40), SEVEN(57)])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await ask($)
+  const note = g.contexts[0]?.[0] ?? ''
+  expect(note).toMatch(/^usage-band, limits now: 5-hour 40% used, 60% left, resets at \d\d:\d\d; 7-day 57% used, 43% left, resets on \S+ at \d\d:\d\d\./)
+  expect(note).toContain('No request of this session measured yet.')
+  const { sections } = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+  expect(sections.find(x => x.id === 'usage-band:estimate')?.text).toContain('the threshold (20% of what is left of a limit)')
+})
+
+test('the next request learns what the last ones took', { options: { estimate: true } }, async ($, on) => {
+  const g = estimating(on, [FIVE(40), SEVEN(57)])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await ask($)
+  await request($, g, 't1', 20, 43)
+  await ask($)
+  expect(g.contexts[1]?.[0]).toContain('Last request of this session: 5-hour +3 points, 7-day +0 points; 20 min.')
+  await request($, g, 't2', 6, 44)
+  await ask($)
+  expect(g.contexts[2]?.[0]).toContain('Last 2 requests of this session: 5-hour +1 to +3 points (average 2), 7-day +0 points; 6 to 20 min each.')
+})
+
+test('during long work Claude gets an update every two points', { options: { estimate: true } }, async ($, on) => {
+  const g = estimating(on, [FIVE(40), SEVEN(57)])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await ask($)
+  await $.turn.start({ text: 'Do tasks A to C on your own', turnId: 't1' })
+  await g.clock.advance(5 * MIN)
+  await measure($, [FIVE(41), SEVEN(57)])
+  expect(g.notes()).toEqual([])
+  await g.clock.advance(5 * MIN)
+  await measure($, [FIVE(42), SEVEN(57)])
+  expect(g.notes()).toEqual(['usage-band, this request so far (10 min): 5-hour 42% (+2 since it began), 7-day 57% (+0 since it began).'])
+  await measure($, [FIVE(43), SEVEN(57)])
+  expect(g.notes().length).toBe(1)
+})
+
+test('a prompt typed into a running turn gets no note', { options: { estimate: true } }, async ($, on) => {
+  const g = estimating(on, [FIVE(40), SEVEN(57)])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'also check the README', turnId: 't1', wait: false, origin: { kind: 'composer' } })
+  expect(g.contexts).toEqual([[]])
 })

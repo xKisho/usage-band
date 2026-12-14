@@ -4,6 +4,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Cost estimates (`estimate`, off by default): with each request Claude gets what is left of each limit and what recent requests took in points and minutes, with updates during long work, so it can estimate larger work before starting, ask above `estimateAskAt` (20% of what is left), and keep to a budget given in words.
+- A sixth `/usage-band setup` question for the estimates, and a line for them in `/usage-band`.
+
 ### Changed
 
 - The `/usage-band setup` summary names each option and the choice in words, as the questions did, instead of the raw values.

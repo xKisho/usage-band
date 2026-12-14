@@ -16,10 +16,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
-import type { GuardMark, Reading, Window } from '../types'
+import type { GuardMark, Ledger, Reading, RequestCost, Window } from '../types'
 
 const reading = atom({ plugin: 'usage-band', key: 'reading' } as const, null)
 const guardMarks = atom({ plugin: 'usage-band', key: 'guard' } as const, {})
+const ledger = atom({ plugin: 'usage-band', key: 'ledger' } as const, { start: null, history: [] } as Ledger)
 
 type Source = 'options' | 'environment' | 'auto' | 'none'
 type GuardMode = 'off' | 'notify' | 'instruct'
@@ -38,6 +39,8 @@ type Settings = {
   guardWarnText: string
   guardStopText: string
   guardAgents: AgentGate
+  isEstimating: boolean
+  estimateAskAt: number
   // As written: may hold ~ and {account}. Resolved into statePath when the session starts.
   stateFile: string
   isDemo: boolean
@@ -85,6 +88,30 @@ const TEXTS = {
     agentYes: 'Start it',
     agentNo: 'Do not start',
     agentDenied: 'usage-band did not start the agent: the {window} limit is at {percent}%. Ask the person how to go on.',
+    estimatePrompt:
+      'usage-band also sends the usage figures of this account with each request: how much of each limit is left, ' +
+      'when it resets, and what recent requests took in points and minutes; during long work it sends updates. Before ' +
+      'work with several steps, or work you do on your own (several tasks, agents, long research), estimate from those ' +
+      'figures its cost in points of each limit and its duration, and say it in one line. If the estimate is above the ' +
+      'threshold ({askAt}% of what is left of a limit), or the work would not fit before the reset, ask before starting ' +
+      'and suggest what fits, such as the first tasks only. When the person sets a budget (for example "stay under 30% ' +
+      'of the weekly limit"), plan within it, follow the updates, and stop with notes before going past it.',
+    budgetNote: 'usage-band, limits now: {windows}. {history}',
+    budgetWindow: '{window} {percent}% used, {left}% left',
+    budgetReset: ', resets {when}',
+    resetAt: 'at {time}',
+    resetOn: 'on {day} at {time}',
+    historyNone: 'No request of this session measured yet.',
+    history: 'Last {count} requests of this session: {costs}; {minutes} each.',
+    historyOne: 'Last request of this session: {costs}; {minutes}.',
+    historyCost: '{window} +{min} to +{max} points (average {avg})',
+    historyCostSame: '{window} +{max} points',
+    historyMinutes: '{min} to {max} min',
+    historyMinutesSame: '{max} min',
+    progressNote: 'usage-band, this request so far ({minutes} min): {windows}.',
+    progressWindow: '{window} {percent}% (+{rise} since it began)',
+    estimate: 'Estimate',
+    estimateOn: 'on, threshold {askAt}% of what is left',
     setup: {
       label: 'What tag should the band show first, in the terminal?',
       labelNone: 'None',
@@ -99,12 +126,16 @@ const TEXTS = {
       agentsOff: 'Never',
       agentsWarn: 'Warning threshold ({warn}%)',
       agentsStop: 'Stop threshold ({stop}%)',
+      estimate: 'Should Claude estimate larger work before starting, from what your recent requests took?',
+      estimateYes: 'Yes, estimate',
+      estimateNo: 'No estimates',
       fields: {
         language: 'Language',
         label: 'Account tag',
         stateFile: 'State file',
         guard: 'Guard',
         guardAgents: 'Ask before agents',
+        estimate: 'Estimate before large work',
       },
       done: 'usage-band is set up:',
       refused: 'not changed: {reason}',
@@ -149,6 +180,31 @@ const TEXTS = {
     agentYes: 'Avvia',
     agentNo: 'Non avviare',
     agentDenied: 'usage-band non ha avviato l\'agente: limite {window} al {percent}%. Chiedi alla persona come proseguire.',
+    estimatePrompt:
+      'usage-band invia anche, a ogni richiesta, i dati d\'uso di questo account: quanto resta di ogni limite, quando ' +
+      'si azzera e quanto sono costate le ultime richieste in punti e minuti; durante i lavori lunghi invia ' +
+      'aggiornamenti. Prima di un lavoro in più passi o da fare in autonomia (più task, agenti, ricerche lunghe), stima ' +
+      'da quei dati il costo in punti di ogni limite e la durata, e dillo in una riga. Se la stima supera la soglia ' +
+      '({askAt}% di quanto resta di un limite), o il lavoro non ci sta prima del reset, chiedi prima di partire e ' +
+      'proponi cosa ci sta, per esempio solo i primi task. Quando la persona dà un budget (per esempio «resta sotto il ' +
+      '30% del limite settimanale»), pianifica per starci, segui gli aggiornamenti e fermati con degli appunti prima ' +
+      'di superarlo.',
+    budgetNote: 'usage-band, limiti adesso: {windows}. {history}',
+    budgetWindow: '{window}: usato {percent}%, resta {left}%',
+    budgetReset: ', si azzera {when}',
+    resetAt: 'alle {time}',
+    resetOn: '{day} alle {time}',
+    historyNone: 'Nessuna richiesta di questa sessione misurata finora.',
+    history: 'Ultime {count} richieste di questa sessione: {costs}; {minutes} ciascuna.',
+    historyOne: 'Ultima richiesta di questa sessione: {costs}; {minutes}.',
+    historyCost: '{window} da +{min} a +{max} punti (media {avg})',
+    historyCostSame: '{window} +{max} punti',
+    historyMinutes: 'da {min} a {max} min',
+    historyMinutesSame: '{max} min',
+    progressNote: 'usage-band, questa richiesta finora ({minutes} min): {windows}.',
+    progressWindow: '{window} {percent}% (+{rise} dall\'inizio)',
+    estimate: 'Stima',
+    estimateOn: 'accesa, soglia {askAt}% del residuo',
     setup: {
       label: 'Quale etichetta mostra la riga per prima, nel terminale?',
       labelNone: 'Nessuna',
@@ -163,12 +219,16 @@ const TEXTS = {
       agentsOff: 'Mai',
       agentsWarn: 'Soglia di avviso ({warn}%)',
       agentsStop: 'Soglia di stop ({stop}%)',
+      estimate: 'Claude deve stimare i lavori più grossi prima di partire, in base al costo delle tue ultime richieste?',
+      estimateYes: 'Sì, stima',
+      estimateNo: 'Nessuna stima',
       fields: {
         language: 'Lingua',
         label: 'Etichetta',
         stateFile: 'File di stato',
         guard: 'Guardia',
         guardAgents: 'Conferma prima degli agenti',
+        estimate: 'Stima prima dei lavori grossi',
       },
       done: 'usage-band è configurato:',
       refused: 'non cambiato: {reason}',
@@ -210,6 +270,8 @@ function settingsFrom(options: PluginOptions): Settings {
     guardWarnText: text(options.guardWarnText, '').trim(),
     guardStopText: text(options.guardStopText, '').trim(),
     guardAgents: options.guardAgents === 'warn' || options.guardAgents === 'stop' ? options.guardAgents : 'off',
+    isEstimating: options.estimate === true,
+    estimateAskAt: num(options.estimateAskAt, 20),
     stateFile: text(options.stateFile, '').trim(),
     isDemo: options.demo === true,
     configDir: '',
@@ -475,6 +537,102 @@ async function take($: EngineInterface, s: Settings, windows: readonly Window[])
   return written
 }
 
+// The estimate keeps this many finished requests, and sends a progress note each time a window rises this much.
+const HISTORY_SIZE = 10
+const PROGRESS_STEP = 2
+
+type Texts = (typeof TEXTS)[keyof typeof TEXTS]
+
+// "at 17:10" for a reset within the day, "on Wed at 21:00" for a later one.
+function resetWhen(iso: string | undefined, t: Texts, now: number) {
+  if (!iso) return ''
+  const at = Date.parse(iso)
+  if (isNaN(at)) return ''
+  const time = resetTime(iso, t.locale)
+  if (at - now < 20 * 3_600_000) return fill(t.resetAt, { time })
+  return fill(t.resetOn, { day: new Date(at).toLocaleDateString(t.locale, { weekday: 'short' }), time })
+}
+
+// What recent requests took: a range of points per window, and a range of minutes.
+function historyText(t: Texts, windows: readonly Window[], history: readonly RequestCost[]) {
+  if (history.length === 0) return t.historyNone
+  const names: Record<string, string> = t.windows
+  const costs = windows.map(w => {
+    const points = history.map(h => h.cost[w.kind] ?? 0)
+    const min = Math.min(...points)
+    const max = Math.max(...points)
+    const avg = (points.reduce((a, b) => a + b, 0) / points.length).toLocaleString(t.locale, { maximumFractionDigits: 1 })
+    const window = names[w.kind] ?? w.kind
+    return min === max
+      ? fill(t.historyCostSame, { window, max: String(max) })
+      : fill(t.historyCost, { window, min: String(min), max: String(max), avg })
+  })
+  const minutes = history.map(h => Math.max(1, Math.round(h.ms / 60_000)))
+  const min = Math.min(...minutes)
+  const max = Math.max(...minutes)
+  return fill(history.length === 1 ? t.historyOne : t.history, {
+    count: String(history.length),
+    costs: costs.join(', '),
+    minutes: min === max ? fill(t.historyMinutesSame, { max: String(max) }) : fill(t.historyMinutes, { min: String(min), max: String(max) }),
+  })
+}
+
+// The note that comes with each request: what is left of each window, when it resets, and what recent requests took.
+function budgetNote(t: Texts, windows: readonly Window[], history: readonly RequestCost[], now: number) {
+  const names: Record<string, string> = t.windows
+  const parts = windows.map(w => {
+    const percent = Math.round(w.percentUsed)
+    const when = resetWhen(w.resetsAt, t, now)
+    return (
+      fill(t.budgetWindow, { window: names[w.kind] ?? w.kind, percent: String(percent), left: String(Math.max(0, 100 - percent)) }) +
+      (when ? fill(t.budgetReset, { when }) : '')
+    )
+  })
+  return fill(t.budgetNote, { windows: parts.join('; '), history: historyText(t, windows, history) })
+}
+
+// Counts the cost of the request that ended, now that its last figures are in. Windows that reset meanwhile are left out.
+async function settle($: EngineInterface) {
+  const l = await read($, ledger)
+  const start = l.start
+  if (!start || start.ms === undefined) return
+  const cost: Record<string, number> = {}
+  for (const w of (await read($, reading))?.windows ?? []) {
+    const from = start.percents[w.kind]
+    if (from !== undefined && start.resets[w.kind] === (w.resetsAt ?? null)) cost[w.kind] = Math.max(0, Math.round(w.percentUsed) - from)
+  }
+  const history = [...l.history, { cost, ms: start.ms }].slice(-HISTORY_SIZE)
+  await update($, ledger, () => ({ start: null, history }))
+}
+
+// During a request, a note each time a window rose PROGRESS_STEP points since the last one, so a budget can be kept.
+async function progress($: EngineInterface, t: Texts, windows: readonly Window[]) {
+  const start = (await read($, ledger)).start
+  if (!start || start.ms !== undefined) return
+  const same = windows.filter(w => start.percents[w.kind] !== undefined && start.resets[w.kind] === (w.resetsAt ?? null))
+  const rose = same.some(w => Math.round(w.percentUsed) - (start.noted[w.kind] ?? 0) >= PROGRESS_STEP)
+  if (!rose) return
+  const names: Record<string, string> = t.windows
+  const now = await $.clock.now()
+  const parts = same.map(w => {
+    const percent = Math.round(w.percentUsed)
+    return fill(t.progressWindow, {
+      window: names[w.kind] ?? w.kind,
+      percent: String(percent),
+      rise: String(Math.max(0, percent - (start.percents[w.kind] ?? percent))),
+    })
+  })
+  const noted = { ...start.noted }
+  for (const w of same) noted[w.kind] = Math.round(w.percentUsed)
+  await update($, ledger, l => (l.start ? { ...l, start: { ...l.start, noted } } : l))
+  const text = fill(t.progressNote, { minutes: String(Math.max(1, Math.round((now - start.at) / 60_000))), windows: parts.join(', ') })
+  try {
+    await $.session.append({ message: { type: 'user', name: 'usage-band.estimate', content: [{ type: 'text', text }] } })
+  } catch {
+    /* refused: the next request's note still has the figures */
+  }
+}
+
 // The answer of /usage-band: what this session runs with, so a setup across accounts can be checked.
 function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
   const t = TEXTS[s.language]
@@ -498,6 +656,7 @@ function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
     `${t.guard}: ${s.guard === 'off' ? t.off : `${s.guard}, ${s.guardWarnAt}% / ${s.guardStopAt}%`}` +
       (s.guardAgents === 'off' ? '' : `, ${t.agents} ${s.guardAgents === 'stop' ? s.guardStopAt : s.guardWarnAt}%`),
   )
+  lines.push(`${t.estimate}: ${s.isEstimating ? fill(t.estimateOn, { askAt: String(s.estimateAskAt) }) : t.off}`)
   if (s.isDemo) lines.push(t.demoOn)
   return lines.join('\n')
 }
@@ -505,7 +664,7 @@ function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
 // The state file setup offers: one per account, in a folder of its own.
 const SETUP_STATE_FILE = '~/.claude-usage/{account}.json'
 
-// /usage-band setup: five questions, then every answer written at once through /config's own path, so a
+// /usage-band setup: six questions, then every answer written at once through /config's own path, so a
 // question closed halfway changes nothing. A text typed under "Other" is taken as the label or the path;
 // for the other questions it keeps the current value.
 async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
@@ -513,7 +672,7 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
   const ask = (question: string, options: string[]) => $.ui.ask(question, { options, header: 'usage-band' })
   const values = { warn: String(s.guardWarnAt), stop: String(s.guardStopAt) }
   // Each answer: the option it sets, the value written, and the words the summary shows for it.
-  const answers: { field: keyof (typeof TEXTS)['en']['setup']['fields']; value: string; shown: string }[] = []
+  const answers: { field: keyof (typeof TEXTS)['en']['setup']['fields']; value: string | boolean; shown: string }[] = []
   let language = s.language
   try {
     const lang = await ask('Language of the band? / Lingua della riga?', ['English', 'Italiano'])
@@ -541,6 +700,10 @@ async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
     const agents = await ask(u.agents, Object.values(gateLabels))
     const gateValue = (Object.keys(gateLabels) as AgentGate[]).find(k => gateLabels[k] === agents) ?? s.guardAgents
     answers.push({ field: 'guardAgents', value: gateValue, shown: gateLabels[gateValue] })
+
+    const estimate = await ask(u.estimate, [u.estimateYes, u.estimateNo])
+    const isEstimating = estimate === u.estimateYes ? true : estimate === u.estimateNo ? false : s.isEstimating
+    answers.push({ field: 'estimate', value: isEstimating, shown: isEstimating ? u.estimateYes : u.estimateNo })
   } catch {
     return TEXTS[language].setup.cancelled
   }
@@ -610,8 +773,41 @@ export const register: Register = (on, options) => {
   // The fixed line that tells Claude what the guard's notes mean: the same text every turn, so it stays cached.
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    if (s.guard !== 'instruct') return composed
-    return { sections: [...composed.sections, { id: 'usage-band:guard', text: t.guardPrompt, scope: 'session' }] }
+    const sections = [...composed.sections]
+    if (s.guard === 'instruct') sections.push({ id: 'usage-band:guard', text: t.guardPrompt, scope: 'session' })
+    if (s.isEstimating) {
+      sections.push({ id: 'usage-band:estimate', text: fill(t.estimatePrompt, { askAt: String(s.estimateAskAt) }), scope: 'session' })
+    }
+    return sections.length === composed.sections.length ? composed : { sections }
+  })
+
+  // The estimate: with each new request, what is left and what recent requests took. A prompt typed into a
+  // running turn, or a slash command, gets no note.
+  on('prompt.submit', async ($, e, next) => {
+    if (!s.isEstimating || e.command || e.turnId) return next(e)
+    await settle($)
+    const r = await read($, reading)
+    if (!r || r.isDemo || r.windows.length === 0) return next(e)
+    const note = budgetNote(t, r.windows, (await read($, ledger)).history, await $.clock.now())
+    return next({ ...e, context: [...(e.context ?? []), note] })
+  }).catch(($, e, next) => next(e)) // a band that fails never holds a prompt back
+
+  // Where each window stood when the request began, so its cost can be counted.
+  on('turn.start', async ($, e, next) => {
+    const result = await next(e)
+    if (!s.isEstimating || e.agentId) return result
+    await settle($)
+    const r = await read($, reading)
+    if (!r || r.isDemo) return result
+    const percents: Record<string, number> = {}
+    const resets: Record<string, string | null> = {}
+    for (const w of r.windows) {
+      percents[w.kind] = Math.round(w.percentUsed)
+      resets[w.kind] = w.resetsAt ?? null
+    }
+    const at = await $.clock.now()
+    await update($, ledger, l => ({ ...l, start: { turnId: e.turnId, at, percents, resets, noted: { ...percents } } }))
+    return result
   })
 
   // The optional confirmation before an agent starts past a threshold: the person decides, not the band.
@@ -643,13 +839,21 @@ export const register: Register = (on, options) => {
 
   // New figures arrive with each reply.
   on('session.measure', async ($, e, next) => {
-    if (e.changed.includes('rateLimits')) wrote(await take($, s, e.rateLimits))
+    if (e.changed.includes('rateLimits')) {
+      wrote(await take($, s, e.rateLimits))
+      if (s.isEstimating && !s.isDemo) await progress($, t, e.rateLimits)
+    }
     return next(e)
   })
 
-  // The model can change with /model: read it again at the end of each turn.
+  // The model can change with /model: read it again at the end of each turn. The end of a request is
+  // marked here; its cost is counted at the next one.
   on('turn.complete', async ($, e, next) => {
     await refresh($, s, null, true)
+    if (s.isEstimating && !e.agentId) {
+      const ms = e.durationMs
+      await update($, ledger, l => (l.start && l.start.turnId === e.turnId ? { ...l, start: { ...l.start, ms } } : l))
+    }
     return next(e)
   })
 

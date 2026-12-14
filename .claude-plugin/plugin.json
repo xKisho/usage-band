@@ -117,6 +117,18 @@
       ],
       "default": "off"
     },
+    "estimate": {
+      "type": "boolean",
+      "title": "Estimate before large work",
+      "description": "With each request, gives Claude what is left of each limit, when it resets and what your recent requests took, with updates during long work, and one fixed line in the system prompt: before work with several steps Claude estimates its cost and duration, asks past the threshold below, and keeps to a budget you give it in words.",
+      "default": false
+    },
+    "estimateAskAt": {
+      "type": "number",
+      "title": "Estimate: ask above (% of what is left)",
+      "description": "Claude asks before starting when its estimate is above this share of what is left of a limit.",
+      "default": 20
+    },
     "demo": {
       "type": "boolean",
       "title": "Demo figures",
