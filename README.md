@@ -5,7 +5,7 @@
 
 Your Claude Code usage limits in a row above the prompt, always in sight, and an optional guard that tells Claude to slow down before you run out.
 
-<!-- Screenshots go here: docs/terminal.png, docs/desktop.png, docs/vscode.png -->
+![The usage-band row above the prompt in the terminal: a WORK label, the model, the 5-hour window at 74% in yellow with its reset time, the 7-day window at 41% in green](docs/terminal.png)
 
 - **See the 5-hour and 7-day windows at a glance**, with the reset time, in the terminal, the desktop app's Code tab and VS Code. No need to open `/usage`.
 - **Let Claude know too.** From 70% the guard asks Claude for shorter plans, from 85% to wrap up, and it can ask you before an agent starts.
@@ -33,6 +33,20 @@ In the desktop app and VS Code, which already show the model and the account:
 ```
 5h ▰▰▰▰▰▰▰▱▱▱  74% ↻ 18:00  7d ▰▰▰▰▱▱▱▱▱▱  41%
 ```
+
+The desktop app's Code tab:
+
+![The row above the message box in the desktop app, with the 5-hour and 7-day windows](docs/desktop.png)
+
+The VS Code extension panel:
+
+![The row above the message box in the VS Code extension panel](docs/vscode.png)
+
+If the extension runs Claude Code in VS Code's terminal (`claudeCode.useTerminal`), you get the full terminal row, here with a different label:
+
+![The full row with a PERSONAL label in VS Code's integrated terminal](docs/vscode-terminal.png)
+
+The screenshots use the `demo` option, which shows sample figures and marks the row "(demo)".
 
 Each bar has ten notches, one for every full 10% of the window. A bar is green, and by default turns yellow at 70% and red at 85%. The time after the 5-hour bar is when that window resets, in your local time.
 

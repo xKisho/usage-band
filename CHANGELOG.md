@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Screenshots in the README: the terminal, the desktop app and VS Code (extension panel and integrated terminal).
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
