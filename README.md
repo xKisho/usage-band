@@ -237,7 +237,7 @@ Before the first reply the engine has no figures. If `stateFile` is set and the 
 
 ## Cost estimates
 
-Off by default. With `estimate` on, you can ask for a batch of work and let Claude size it first:
+Off by default, since it changes how Claude works, but recommended: `/usage-band setup` offers it as the first answer. With `estimate` on, you can ask for a batch of work and let Claude size it first:
 
 > Do tasks A to C on your own, without stopping.
 
@@ -251,7 +251,7 @@ To make that possible, the band gives Claude three things:
 
 - with each request, a short note: how much of each limit is left, when it resets and how long until then, and what the last requests of the session took in points and minutes;
 - during long work, an update each time a limit rises two points, so it can keep to a budget;
-- one fixed line in its system prompt that says what to do with them: before work with several steps or done on its own, estimate its cost and duration and say it in one line; ask before starting when the estimate is above `estimateAskAt` (20%) of what is left, or would not fit before the reset; keep to a budget given in words.
+- one fixed line in its system prompt that says what to do with them: before work with several steps or done on its own, estimate its cost and duration and say it in one line; ask before starting when the estimate is above `estimateAskAt` (20%) of what is left, or would not fit before the reset (in a run where nobody can answer, such as `claude -p` or the SDK, it does what fits and says what it left out); keep to a budget given in words.
 
 The estimate is Claude's judgment of how big the work is, measured against real figures. The limits move in whole points, so small requests show as +0, and the history needs a few requests before it says much. The figures are the account's, so work in another session of the same account counts too. The notes are a few dozen tokens each and do not break the prompt cache.
 

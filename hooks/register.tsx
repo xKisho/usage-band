@@ -94,9 +94,10 @@ const TEXTS = {
       'when it resets, and what recent requests took in points and minutes; during long work it sends updates. Before ' +
       'work with several steps, or work you do on your own (several tasks, agents, long research), estimate from those ' +
       'figures its cost in points of each limit and its duration, and say it in one line. If the estimate is above the ' +
-      'threshold ({askAt}% of what is left of a limit), or the work would not fit before the reset, ask before starting ' +
-      'and suggest what fits, such as the first tasks only. When the person sets a budget (for example "stay under 30% ' +
+      'threshold ({askAt}% of what is left of a limit), or the work would not fit before the reset, {over} When the person sets a budget (for example "stay under 30% ' +
       'of the weekly limit"), plan within it, follow the updates, and stop with notes before going past it.',
+    estimateAsk: 'ask before starting and suggest what fits, such as the first tasks only.',
+    estimateAlone: 'nobody can answer in this run: do what fits, and say what you left out and why.',
     budgetNote: 'usage-band, limits now: {windows}. {history}',
     budgetWindow: '{window} {percent}% used, {left}% left',
     budgetReset: ', resets {when} (in {wait})',
@@ -128,7 +129,7 @@ const TEXTS = {
       agentsWarn: 'Warning threshold ({warn}%)',
       agentsStop: 'Stop threshold ({stop}%)',
       estimate: 'Should Claude estimate larger work before starting, from what your recent requests took?',
-      estimateYes: 'Yes, estimate',
+      estimateYes: 'Yes, estimate (recommended)',
       estimateNo: 'No estimates',
       fields: {
         language: 'Language',
@@ -188,10 +189,11 @@ const TEXTS = {
       'si azzera e quanto sono costate le ultime richieste in punti e minuti; durante i lavori lunghi invia ' +
       'aggiornamenti. Prima di un lavoro in più passi o da fare in autonomia (più task, agenti, ricerche lunghe), stima ' +
       'da quei dati il costo in punti di ogni limite e la durata, e dillo in una riga. Se la stima supera la soglia ' +
-      '({askAt}% di quanto resta di un limite), o il lavoro non ci sta prima del reset, chiedi prima di partire e ' +
-      'proponi cosa ci sta, per esempio solo i primi task. Quando la persona dà un budget (per esempio «resta sotto il ' +
+      '({askAt}% di quanto resta di un limite), o il lavoro non ci sta prima del reset, {over} Quando la persona dà un budget (per esempio «resta sotto il ' +
       '30% del limite settimanale»), pianifica per starci, segui gli aggiornamenti e fermati con degli appunti prima ' +
       'di superarlo.',
+    estimateAsk: 'chiedi prima di partire e proponi cosa ci sta, per esempio solo i primi task.',
+    estimateAlone: 'in questa esecuzione nessuno può rispondere: fai quello che ci sta e di\' cosa hai lasciato fuori e perché.',
     budgetNote: 'usage-band, limiti adesso: {windows}. {history}',
     budgetWindow: '{window}: usato {percent}%, resta {left}%',
     budgetReset: ', si azzera {when} (tra {wait})',
@@ -223,7 +225,7 @@ const TEXTS = {
       agentsWarn: 'Soglia di avviso ({warn}%)',
       agentsStop: 'Soglia di stop ({stop}%)',
       estimate: 'Claude deve stimare i lavori più grossi prima di partire, in base al costo delle tue ultime richieste?',
-      estimateYes: 'Sì, stima',
+      estimateYes: 'Sì, stima (consigliato)',
       estimateNo: 'Nessuna stima',
       fields: {
         language: 'Lingua',
@@ -814,7 +816,9 @@ export const register: Register = (on, options) => {
     const sections = [...composed.sections]
     if (s.guard === 'instruct') sections.push({ id: 'usage-band:guard', text: t.guardPrompt, scope: 'session' })
     if (s.isEstimating) {
-      sections.push({ id: 'usage-band:estimate', text: fill(t.estimatePrompt, { askAt: String(s.estimateAskAt) }), scope: 'session' })
+      // In claude -p or the SDK nobody can answer: a question there would end the run with the work undone.
+      const over = isInteractive ? t.estimateAsk : t.estimateAlone
+      sections.push({ id: 'usage-band:estimate', text: fill(t.estimatePrompt, { askAt: String(s.estimateAskAt), over }), scope: 'session' })
     }
     return sections.length === composed.sections.length ? composed : { sections }
   })

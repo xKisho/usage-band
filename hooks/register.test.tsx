@@ -554,7 +554,7 @@ const runSetup = async ($: Engine) => {
 }
 
 test('/usage-band setup asks six questions and writes the answers through /config', async ($, on) => {
-  const g = setupEngine(on, ['Italiano', 'Dal nome della cartella', '~/.claude-usage/{account}.json', 'Un avviso e una nota per Claude', 'Soglia di stop (85%)', 'Sì, stima'])
+  const g = setupEngine(on, ['Italiano', 'Dal nome della cartella', '~/.claude-usage/{account}.json', 'Un avviso e una nota per Claude', 'Soglia di stop (85%)', 'Sì, stima (consigliato)'])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const text = await runSetup($)
 
@@ -675,6 +675,15 @@ test('each request tells Claude what is left, and the prompt says how to estimat
   expect(note).toContain('No request of this session measured yet.')
   const { sections } = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
   expect(sections.find(x => x.id === 'usage-band:estimate')?.text).toContain('the threshold (20% of what is left of a limit)')
+})
+
+test('with nobody to answer, the prompt tells Claude to do what fits instead of asking', { options: { estimate: true } }, async ($, on) => {
+  estimating(on, [FIVE(40), SEVEN(57)])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: false })
+  const { sections } = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+  const text = sections.find(x => x.id === 'usage-band:estimate')?.text ?? ''
+  expect(text).toContain('nobody can answer in this run')
+  expect(text).not.toContain('ask before starting')
 })
 
 test('the next request learns what the last ones took', { options: { estimate: true } }, async ($, on) => {
