@@ -1,0 +1,679 @@
+// usage-band: the account's usage limits in a row above the prompt.
+//
+// Terminal:              [LABEL] Model  5h ▰▰▰▰▰▰▰▱▱▱  74% ↻ 18:00  7d ▰▰▰▰▱▱▱▱▱▱  41%
+// Desktop, VS Code, web: 5h ▰▰▰▰▰▰▰▱▱▱  74% ↻ 18:00  7d ▰▰▰▰▱▱▱▱▱▱  41%
+//
+// Those surfaces already show the model and the account, so the band keeps to the limits there.
+// The figures come from the engine ($.session.usage() and the session.measure event), the same ones
+// the status line gets; they arrive with each reply, so the row waits for the first one.
+//
+// An account is told apart by its configuration folder (CLAUDE_CONFIG_DIR) or by environment variables:
+// Claude Code does not tell a mod which account is signed in.
+//
+// The guard (off unless asked for) speaks once per threshold and window: a toast for the person and, with
+// "instruct", a short note for Claude, under a fixed line of the system prompt that says what the notes mean.
+// It is an instruction, not a block; the one hard stop is the optional confirmation before an agent starts.
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register } from 'claude-code'
+
+import type { GuardMark, Reading, Window } from '../types'
+
+const reading = atom({ plugin: 'usage-band', key: 'reading' } as const, null)
+const guardMarks = atom({ plugin: 'usage-band', key: 'guard' } as const, {})
+
+type Source = 'options' | 'environment' | 'auto' | 'none'
+type GuardMode = 'off' | 'notify' | 'instruct'
+type AgentGate = 'off' | 'warn' | 'stop'
+
+type Settings = {
+  language: 'en' | 'it'
+  label: string
+  labelColor: string
+  showModel: boolean
+  warnAt: number
+  alertAt: number
+  guard: GuardMode
+  guardWarnAt: number
+  guardStopAt: number
+  guardWarnText: string
+  guardStopText: string
+  guardAgents: AgentGate
+  // As written: may hold ~ and {account}. Resolved into statePath when the session starts.
+  stateFile: string
+  isDemo: boolean
+  configDir: string
+  account: string
+  labelSource: Source
+  statePath: string
+  stateSource: Source
+}
+
+const TEXTS = {
+  en: {
+    names: { five_hour: '5h', seven_day: '7d', spend_limit: 'spend' },
+    waiting: 'limits: waiting for the first reply',
+    demo: 'demo',
+    locale: 'en-GB',
+    command: 'Show which account folder, label and state file this session uses; "setup" asks and sets the main options',
+    folder: 'Configuration folder',
+    account: 'account',
+    noAccount: 'the default one',
+    label: 'Label',
+    stateFile: 'State file',
+    off: 'off',
+    lastWritten: 'written by this session at',
+    notYet: 'not written by this session yet',
+    figures: 'Latest figures',
+    none: 'none yet',
+    sources: { options: 'from the options', environment: 'from the environment', auto: 'from the folder name', none: '' },
+    demoOn: 'Demo figures are on: the band shows made-up numbers and writes no file.',
+    ago: (n: string) => `${n} ago`,
+    guard: 'Guard',
+    agents: 'agents',
+    windows: { five_hour: '5-hour', seven_day: '7-day', spend_limit: 'spend' },
+    guardPrompt:
+      'usage-band watches the usage limits of this account. When one crosses a threshold it adds a short note. ' +
+      'From the warning threshold, keep plans short and ask before long work or before starting agents. From the stop ' +
+      'threshold, only finish the step in progress and leave notes to pick it up again. Follow those notes.',
+    warnNote: 'The {window} limit is at {percent}%: from now on keep plans short, and ask before long work or before starting agents.',
+    stopNote: 'The {window} limit is at {percent}%: only finish the step in progress and leave notes to pick it up again; start nothing new.',
+    resetSoonNote: 'The {window} limit is at {percent}%, but it resets at {reset} (in {minutes} min): suggest a pause until then instead of wrapping up.',
+    forecastNote: 'At the current pace the {window} limit (now {percent}%) reaches 100% before it resets at {reset}: suggest a shorter plan.',
+    dataAge: ' (figures from {age} ago)',
+    agentAsk: 'The {window} limit is at {percent}%. Start the agent anyway?',
+    agentYes: 'Start it',
+    agentNo: 'Do not start',
+    agentDenied: 'usage-band did not start the agent: the {window} limit is at {percent}%. Ask the person how to go on.',
+    setup: {
+      label: 'What tag should the band show first, in the terminal?',
+      labelNone: 'None',
+      labelAuto: 'From the folder name',
+      state: 'Keep a state file with the latest figures, for scripts and agents?',
+      stateOff: 'No',
+      guard: 'Should the band speak up when a limit crosses {warn}% and {stop}%?',
+      guardOff: 'No',
+      guardNotify: 'A toast for me',
+      guardInstruct: 'A toast, and a note for Claude',
+      agents: 'Ask before an agent starts while a limit is high?',
+      agentsOff: 'Never',
+      agentsWarn: 'Warning threshold ({warn}%)',
+      agentsStop: 'Stop threshold ({stop}%)',
+      done: 'usage-band is set up:',
+      refused: 'not changed: {reason}',
+      cancelled: 'Setup stopped: nothing was changed.',
+      noOne: 'Setup asks questions, so it needs an interactive session. Use /config, or claude plugin configure.',
+      more: 'Colors, thresholds and the guard\'s texts are in /config. Type /usage-band to see what this session uses.',
+    },
+  },
+  it: {
+    names: { five_hour: '5h', seven_day: '7g', spend_limit: 'spesa' },
+    waiting: 'limiti: in attesa della prima risposta',
+    demo: 'prova',
+    locale: 'it-IT',
+    command: 'Mostra cartella dell\'account, etichetta e file di stato di questa sessione; "setup" chiede e imposta le opzioni principali',
+    folder: 'Cartella di configurazione',
+    account: 'account',
+    noAccount: 'quello predefinito',
+    label: 'Etichetta',
+    stateFile: 'File di stato',
+    off: 'spento',
+    lastWritten: 'scritto da questa sessione alle',
+    notYet: 'non ancora scritto da questa sessione',
+    figures: 'Ultimi dati',
+    none: 'ancora nessuno',
+    sources: { options: 'dalle opzioni', environment: 'dall\'ambiente', auto: 'dal nome della cartella', none: '' },
+    demoOn: 'Dati di prova attivi: la riga mostra numeri finti e non scrive nessun file.',
+    ago: (n: string) => `${n} fa`,
+    guard: 'Guardia',
+    agents: 'agenti',
+    windows: { five_hour: '5 ore', seven_day: '7 giorni', spend_limit: 'di spesa' },
+    guardPrompt:
+      'usage-band controlla i limiti d\'uso di questo account. Quando uno supera una soglia aggiunge una breve nota. ' +
+      'Dalla soglia di avviso tieni i piani corti e chiedi prima di lavori lunghi o di avviare agenti. Dalla soglia di ' +
+      'stop chiudi solo il passo in corso e lascia appunti per ripartire. Segui quelle note.',
+    warnNote: 'Limite {window} al {percent}%: da ora piani più corti; chiedi prima di lavori lunghi o di avviare agenti.',
+    stopNote: 'Limite {window} al {percent}%: chiudi solo il passo in corso e lascia appunti per ripartire; niente lavori nuovi.',
+    resetSoonNote: 'Limite {window} al {percent}%, ma si azzera alle {reset} (tra {minutes} min): proponi una pausa fino ad allora invece di chiudere.',
+    forecastNote: 'Al ritmo attuale il limite {window} (ora al {percent}%) arriva al 100% prima del reset delle {reset}: proponi un piano più corto.',
+    dataAge: ' (dato di {age} fa)',
+    agentAsk: 'Limite {window} al {percent}%. Avvio comunque l\'agente?',
+    agentYes: 'Avvia',
+    agentNo: 'Non avviare',
+    agentDenied: 'usage-band non ha avviato l\'agente: limite {window} al {percent}%. Chiedi alla persona come proseguire.',
+    setup: {
+      label: 'Quale etichetta mostra la riga per prima, nel terminale?',
+      labelNone: 'Nessuna',
+      labelAuto: 'Dal nome della cartella',
+      state: 'Tenere un file di stato con gli ultimi dati, per script e agenti?',
+      stateOff: 'No',
+      guard: 'La riga deve avvisare quando un limite supera una soglia ({warn}% e {stop}%)?',
+      guardOff: 'No',
+      guardNotify: 'Un avviso per me',
+      guardInstruct: 'Un avviso e una nota per Claude',
+      agents: 'Chiedere prima di avviare un agente quando un limite è alto?',
+      agentsOff: 'Mai',
+      agentsWarn: 'Soglia di avviso ({warn}%)',
+      agentsStop: 'Soglia di stop ({stop}%)',
+      done: 'usage-band è configurato:',
+      refused: 'non cambiato: {reason}',
+      cancelled: 'Configurazione interrotta: non è cambiato niente.',
+      noOne: 'La configurazione fa domande, quindi serve una sessione interattiva. Usa /config o claude plugin configure.',
+      more: 'Colori, soglie e testi della guardia sono in /config. Scrivi /usage-band per vedere cosa usa questa sessione.',
+    },
+  },
+} as const
+
+// The forecast needs this much time and this rise since the window's first reading, and looks only at a
+// reset this close: over a 7-day window a pace measured in minutes says nothing.
+const FORECAST_MIN_MS = 10 * 60_000
+const FORECAST_MIN_RISE = 3
+const FORECAST_HORIZON_MS = 5 * 3_600_000
+// Past the stop threshold, a reset this close turns "wrap up" into "pause".
+const RESET_SOON_MS = 30 * 60_000
+
+const SEGMENTS = 10
+const ORDER = ['five_hour', 'seven_day', 'spend_limit']
+const COLORS = ['cyan', 'blue', 'green', 'magenta', 'yellow', 'red', 'gray']
+const DARK_BACKGROUNDS = ['blue', 'magenta', 'red']
+
+function settingsFrom(options: PluginOptions): Settings {
+  const text = (v: unknown, d: string) => (typeof v === 'string' ? v : d)
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : d)
+  return {
+    language: options.language === 'it' ? 'it' : 'en',
+    label: text(options.label, '').trim(),
+    labelColor: text(options.labelColor, 'cyan'),
+    showModel: options.showModel !== false,
+    warnAt: num(options.warnAt, 70),
+    alertAt: num(options.alertAt, 85),
+    guard: options.guard === 'notify' || options.guard === 'instruct' ? options.guard : 'off',
+    guardWarnAt: num(options.guardWarnAt, 70),
+    guardStopAt: num(options.guardStopAt, 85),
+    guardWarnText: text(options.guardWarnText, '').trim(),
+    guardStopText: text(options.guardStopText, '').trim(),
+    guardAgents: options.guardAgents === 'warn' || options.guardAgents === 'stop' ? options.guardAgents : 'off',
+    stateFile: text(options.stateFile, '').trim(),
+    isDemo: options.demo === true,
+    configDir: '',
+    account: '',
+    labelSource: 'none',
+    statePath: '',
+    stateSource: 'none',
+  }
+}
+
+// ".claude-work" → "work", ".claude_studio" → "studio", ".claude" → "" (the default folder),
+// "work-profile" → "work-profile".
+function accountFromFolder(configDir: string) {
+  const name = configDir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''
+  if (/^\.?claude$/i.test(name)) return ''
+  const m = /^\.?claude[-_.]+(.+)$/i.exec(name)
+  return (m ? (m[1] ?? '') : name.replace(/^\./, '')).trim()
+}
+
+// What the session runs with: environment variables win over the options (for accounts that share one
+// settings.json), "auto" takes the label from the folder name, and {account} in the state file's path
+// becomes the account's name, or "default" for the default folder.
+async function resolveSettings($: EngineInterface, base: Settings): Promise<Settings> {
+  const home = await homeDir($)
+  const configDir = ((await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`).replace(/\\/g, '/')
+  const account = accountFromFolder(configDir)
+
+  const envLabel = await $.env.get('USAGE_BAND_LABEL')
+  const envColor = await $.env.get('USAGE_BAND_LABEL_COLOR')
+  const envState = await $.env.get('USAGE_BAND_STATE_FILE')
+
+  const rawLabel = (envLabel ?? base.label).trim()
+  const isAuto = rawLabel.toLowerCase() === 'auto'
+  const label = isAuto ? account.toUpperCase() : rawLabel
+  const labelSource: Source = label === '' ? 'none' : isAuto ? 'auto' : envLabel !== undefined ? 'environment' : 'options'
+
+  const stateFile = (envState ?? base.stateFile).trim()
+  const statePath = stateFile
+    .replace(/\{account\}/g, account.toLowerCase() || 'default')
+    .replace(/^~(?=$|[\\/])/, home)
+  const stateSource: Source = stateFile === '' ? 'none' : envState !== undefined ? 'environment' : 'options'
+
+  return {
+    ...base,
+    configDir,
+    account,
+    label,
+    labelSource,
+    labelColor: envColor !== undefined && COLORS.includes(envColor.trim()) ? envColor.trim() : base.labelColor,
+    stateFile,
+    statePath,
+    stateSource,
+  }
+}
+
+// One notch per full 10%; the first one lights up below 10% too, so any use shows.
+function notches(percent: number) {
+  let full = Math.max(0, Math.min(SEGMENTS, Math.floor((percent / 100) * SEGMENTS)))
+  if (percent > 0 && full === 0) full = 1
+  return full
+}
+
+function resetTime(iso: string | undefined, locale: string) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  try {
+    return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+}
+
+// "claude-opus-5-5[1m]" → "Opus 5.5"; any other name is kept as it is.
+function modelName(id: string) {
+  const r = /claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/i.exec(id)
+  if (!r) return id
+  const family = (r[1] ?? '').charAt(0).toUpperCase() + (r[1] ?? '').slice(1)
+  return r[3] ? `${family} ${r[2]}.${r[3]}` : `${family} ${r[2]}`
+}
+
+function sorted(windows: readonly Window[]) {
+  const rank = (k: string) => (ORDER.includes(k) ? ORDER.indexOf(k) : ORDER.length)
+  return [...windows].sort((a, b) => rank(a.kind) - rank(b.kind))
+}
+
+function demoWindows(): Window[] {
+  const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
+  return [
+    { kind: 'five_hour', percentUsed: 74, resetsAt: inHours(2) },
+    { kind: 'seven_day', percentUsed: 41, resetsAt: inHours(80) },
+  ]
+}
+
+async function homeDir($: EngineInterface) {
+  return ((await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) || '').replace(/\\/g, '/')
+}
+
+// Answers true once the file is written.
+async function writeStateFile($: EngineInterface, s: Settings, model: string, windows: readonly Window[]) {
+  let sessionId: string | null = null
+  try {
+    sessionId = await $.session.id()
+  } catch {
+    /* no id: leave it null */
+  }
+  const pick = (kind: string) => {
+    const w = windows.find(x => x.kind === kind)
+    return w ? { usedPercent: w.percentUsed, resetsAt: w.resetsAt ?? null } : null
+  }
+  const body = {
+    updatedAt: new Date().toISOString(),
+    label: s.label || null,
+    configDir: s.configDir,
+    sessionId,
+    model: model || null,
+    fiveHour: pick('five_hour'),
+    sevenDay: pick('seven_day'),
+    windows: windows.map(w => ({ kind: w.kind, usedPercent: w.percentUsed, resetsAt: w.resetsAt ?? null })),
+  }
+  try {
+    await $.fs.write(s.statePath, JSON.stringify(body, null, 2) + '\n')
+    return true
+  } catch {
+    return false // the band keeps working without the file
+  }
+}
+
+// Refresh what the band draws; `fresh` holds the windows of a new reading, null to keep the last ones.
+// `replied` marks the end of a turn: after one, a band with no windows (an API key, not a subscription) hides.
+// Answers true when it wrote the state file.
+async function refresh($: EngineInterface, s: Settings, fresh: readonly Window[] | null, replied = false) {
+  let model = ''
+  try {
+    model = modelName(await $.session.model())
+  } catch {
+    /* no model name: draw without it */
+  }
+  const previous = await read($, reading)
+  // Demo figures kept from before a reload never stand in for real ones.
+  const kept = previous && !previous.isDemo ? previous.windows : []
+  const windows = s.isDemo ? demoWindows() : sorted(fresh ?? kept)
+  const since = s.isDemo || fresh ? null : (previous?.since ?? null)
+  const next: Reading = { model, windows, isDemo: s.isDemo, hasReplied: replied || previous?.hasReplied === true, since }
+  await update($, reading, () => next)
+
+  if (!s.isDemo && s.statePath && fresh && fresh.length > 0) return writeStateFile($, s, model, windows)
+  return false
+}
+
+// Before the first reply the engine has no figures yet: take those another session of the same account
+// left in the state file, with their age, as long as their windows have not reset since.
+// Answers the windows taken and when they were written, or null.
+async function fromStateFile($: EngineInterface, s: Settings) {
+  if (s.isDemo || !s.statePath) return null
+  try {
+    const body = JSON.parse(await $.fs.read(s.statePath)) as {
+      updatedAt?: unknown
+      configDir?: unknown
+      windows?: { kind?: unknown; usedPercent?: unknown; resetsAt?: unknown }[]
+    }
+    const at = Date.parse(String(body.updatedAt))
+    const sameFolder = String(body.configDir ?? '').toLowerCase() === s.configDir.toLowerCase()
+    if (!sameFolder || isNaN(at) || !Array.isArray(body.windows)) return null
+    const now = await $.clock.now()
+    const windows: Window[] = []
+    for (const w of body.windows) {
+      if (typeof w.kind !== 'string' || typeof w.usedPercent !== 'number') continue
+      const resetsAt = typeof w.resetsAt === 'string' ? w.resetsAt : undefined
+      if (resetsAt && Date.parse(resetsAt) <= now) continue // that window has started again
+      windows.push(resetsAt ? { kind: w.kind, percentUsed: w.usedPercent, resetsAt } : { kind: w.kind, percentUsed: w.usedPercent })
+    }
+    return windows.length > 0 ? { windows: sorted(windows), at } : null
+  } catch {
+    return null // no file yet, or not one of ours
+  }
+}
+
+function fill(template: string, values: Record<string, string>) {
+  return template.replace(/\{(\w+)\}/g, (all, key: string) => values[key] ?? all)
+}
+
+function duration(ms: number) {
+  const minutes = Math.max(1, Math.round(ms / 60_000))
+  return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`
+}
+
+// The guard's look at a reading: what each window crossed since it last spoke. Answers the notes to give,
+// in the session's language; `at` is when the figures were taken (earlier than now for the state file's).
+async function guardNotes($: EngineInterface, s: Settings, windows: readonly Window[], at: number) {
+  const t = TEXTS[s.language]
+  const names: Record<string, string> = t.windows
+  const now = await $.clock.now()
+  const marks = { ...(await read($, guardMarks)) }
+  const notes: string[] = []
+
+  for (const w of windows) {
+    const percent = Math.round(w.percentUsed)
+    const resetsAt = w.resetsAt ?? null
+    const old = marks[w.kind]
+    const mark: GuardMark =
+      old && old.resetsAt === resetsAt ? { ...old } : { resetsAt, level: 0, hasForecast: false, baseAt: at, basePercent: percent }
+    if (percent < s.guardWarnAt) mark.level = 0 // fell back under: speak again next time
+
+    const level = percent >= s.guardStopAt ? 2 : percent >= s.guardWarnAt ? 1 : 0
+    const resetMs = resetsAt ? Date.parse(resetsAt) - now : NaN
+    const values = {
+      window: names[w.kind] ?? w.kind.replace(/_/g, ' '),
+      percent: String(percent),
+      reset: resetTime(resetsAt ?? undefined, t.locale),
+      minutes: String(Math.max(1, Math.round(resetMs / 60_000))),
+    }
+
+    if (level > mark.level) {
+      mark.level = level
+      const template =
+        level === 2
+          ? resetMs > 0 && resetMs <= RESET_SOON_MS
+            ? t.resetSoonNote
+            : s.guardStopText || t.stopNote
+          : s.guardWarnText || t.warnNote
+      notes.push(fill(template, values))
+    } else if (level < 2 && !mark.hasForecast && resetMs > 0 && resetMs <= FORECAST_HORIZON_MS) {
+      const elapsed = at - mark.baseAt
+      const rise = percent - mark.basePercent
+      if (elapsed >= FORECAST_MIN_MS && rise >= FORECAST_MIN_RISE && percent + (rise / elapsed) * resetMs >= 100) {
+        mark.hasForecast = true
+        notes.push(fill(t.forecastNote, values))
+      }
+    }
+    marks[w.kind] = mark
+  }
+
+  await update($, guardMarks, () => marks)
+  const age = now - at >= 60_000 ? fill(t.dataAge, { age: duration(now - at) }) : ''
+  return notes.map(n => n + age)
+}
+
+// Gives the guard's notes: a toast for the person, and with "instruct" a note Claude reads with its next request.
+async function guard($: EngineInterface, s: Settings, windows: readonly Window[], at: number) {
+  if (s.guard === 'off' || s.isDemo || windows.length === 0) return
+  const notes = await guardNotes($, s, windows, at)
+  for (const note of notes) $.ui.toast(note, { timeoutMs: 10_000 })
+  if (s.guard !== 'instruct' || notes.length === 0) return
+  try {
+    await $.session.append({
+      message: { type: 'user', name: 'usage-band.guard', content: [{ type: 'text', text: notes.join('\n') }] },
+    })
+  } catch {
+    /* refused: the toast has told the person */
+  }
+}
+
+// A new reading: draw it, write it, and let the guard look at it. Answers true when it wrote the state file.
+async function take($: EngineInterface, s: Settings, windows: readonly Window[]) {
+  const written = await refresh($, s, windows.length > 0 ? windows : null)
+  if (windows.length > 0 && s.guard !== 'off') await guard($, s, windows, await $.clock.now())
+  return written
+}
+
+// The answer of /usage-band: what this session runs with, so a setup across accounts can be checked.
+function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
+  const t = TEXTS[s.language]
+  const from = (src: Source) => (t.sources[src] ? ` (${t.sources[src]})` : '')
+  const lines = [
+    `${t.folder}: ${s.configDir} (${t.account}: ${s.account || t.noAccount})`,
+    `${t.label}: ${s.label ? `${s.label}, ${s.labelColor}${from(s.labelSource)}` : t.off}`,
+    `${t.stateFile}: ${
+      s.statePath
+        ? `${s.statePath}${from(s.stateSource)}, ${
+            lastWritten ? `${t.lastWritten} ${lastWritten.toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit' })}` : t.notYet
+          }`
+        : t.off
+    }`,
+  ]
+  const names: Record<string, string> = t.names
+  const figures = (r?.windows ?? []).map(w => `${names[w.kind] ?? w.kind} ${Math.round(w.percentUsed)}%`).join(' · ')
+  const age = r?.since ? ` (${t.ago(duration(Date.now() - r.since))})` : ''
+  lines.push(`${t.figures}: ${figures ? figures + age : t.none}`)
+  lines.push(
+    `${t.guard}: ${s.guard === 'off' ? t.off : `${s.guard}, ${s.guardWarnAt}% / ${s.guardStopAt}%`}` +
+      (s.guardAgents === 'off' ? '' : `, ${t.agents} ${s.guardAgents === 'stop' ? s.guardStopAt : s.guardWarnAt}%`),
+  )
+  if (s.isDemo) lines.push(t.demoOn)
+  return lines.join('\n')
+}
+
+// The state file setup offers: one per account, in a folder of its own.
+const SETUP_STATE_FILE = '~/.claude-usage/{account}.json'
+
+// /usage-band setup: five questions, then every answer written at once through /config's own path, so a
+// question closed halfway changes nothing. A text typed under "Other" is taken as the label or the path;
+// for the other questions it keeps the current value.
+async function setup($: EngineInterface, s: Settings, isInteractive: boolean) {
+  if (!isInteractive) return TEXTS[s.language].setup.noOne
+  const ask = (question: string, options: string[]) => $.ui.ask(question, { options, header: 'usage-band' })
+  const values = { warn: String(s.guardWarnAt), stop: String(s.guardStopAt) }
+  const answers: [string, string][] = []
+  let language = s.language
+  try {
+    const lang = await ask('Language of the band? / Lingua della riga?', ['English', 'Italiano'])
+    language = lang === 'Italiano' ? 'it' : lang === 'English' ? 'en' : s.language
+    answers.push(['language', language])
+    const u = TEXTS[language].setup
+
+    const label = (await ask(u.label, [u.labelNone, u.labelAuto])).trim()
+    answers.push(['label', label === u.labelNone ? '' : label === u.labelAuto ? 'auto' : label])
+
+    const state = (await ask(u.state, [u.stateOff, SETUP_STATE_FILE])).trim()
+    answers.push(['stateFile', state === u.stateOff ? '' : state])
+
+    const guard = await ask(fill(u.guard, values), [u.guardOff, u.guardNotify, u.guardInstruct])
+    const guards: Record<string, GuardMode> = { [u.guardOff]: 'off', [u.guardNotify]: 'notify', [u.guardInstruct]: 'instruct' }
+    answers.push(['guard', guards[guard] ?? s.guard])
+
+    const warn = fill(u.agentsWarn, values)
+    const stop = fill(u.agentsStop, values)
+    const agents = await ask(u.agents, [u.agentsOff, warn, stop])
+    const gates: Record<string, AgentGate> = { [u.agentsOff]: 'off', [warn]: 'warn', [stop]: 'stop' }
+    answers.push(['guardAgents', gates[agents] ?? s.guardAgents])
+  } catch {
+    return TEXTS[language].setup.cancelled
+  }
+
+  const t = TEXTS[language]
+  let keys: string[] = []
+  try {
+    keys = (await $.config.list()).map(row => row.key)
+  } catch {
+    /* no list: try the usual key */
+  }
+  const lines: string[] = [t.setup.done]
+  for (const [field, value] of answers) {
+    const key = keys.find(k => k.startsWith('usage-band') && k.endsWith(`.${field}`)) ?? `usage-band.${field}`
+    let deny = ''
+    try {
+      deny = (await $.config.set({ key, value })).deny ?? ''
+    } catch (err) {
+      deny = err instanceof Error ? err.message : String(err)
+    }
+    lines.push(`  ${field}: ${value === '' ? t.off : value}${deny ? ` (${fill(t.setup.refused, { reason: deny })})` : ''}`)
+  }
+  lines.push(t.setup.more)
+  return lines.join('\n')
+}
+
+export const register: Register = (on, options) => {
+  // The options, resolved against the environment once the session starts (a reload starts it again).
+  let s = settingsFrom(options)
+  const t = TEXTS[s.language]
+  let lastWritten: Date | null = null
+  let isInteractive = true
+  const wrote = (isWritten: boolean) => {
+    if (isWritten) lastWritten = new Date()
+  }
+
+  on('session.start', async ($, e, next) => {
+    const result = await next(e)
+    isInteractive = e.isInteractive
+    try {
+      s = await resolveSettings($, s)
+    } catch {
+      /* no environment: keep the options */
+    }
+    try {
+      await $.command.register({ name: 'usage-band', description: t.command })
+    } catch {
+      /* no command: the band still works */
+    }
+    let windows: readonly Window[] = []
+    try {
+      windows = (await $.session.usage()).rateLimits
+    } catch {
+      /* no figures yet */
+    }
+    const stored = windows.length === 0 ? await fromStateFile($, s) : null
+    if (stored) {
+      await refresh($, s, null)
+      await update($, reading, r => (r && !r.isDemo ? { ...r, windows: stored.windows, since: stored.at } : r))
+      await guard($, s, stored.windows, stored.at)
+    } else {
+      wrote(await take($, s, windows))
+    }
+    return result
+  })
+
+  // The fixed line that tells Claude what the guard's notes mean: the same text every turn, so it stays cached.
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    if (s.guard !== 'instruct') return composed
+    return { sections: [...composed.sections, { id: 'usage-band:guard', text: t.guardPrompt, scope: 'session' }] }
+  })
+
+  // The optional confirmation before an agent starts past a threshold: the person decides, not the band.
+  on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
+    const r = await read($, reading)
+    const limit = s.guardAgents === 'stop' ? s.guardStopAt : s.guardWarnAt
+    const worst = (r?.windows ?? []).reduce<Window | null>((a, w) => (!a || w.percentUsed > a.percentUsed ? w : a), null)
+    if (s.guardAgents === 'off' || !isInteractive || !r || r.isDemo || !worst || Math.round(worst.percentUsed) < limit) {
+      return next(e)
+    }
+    const names: Record<string, string> = t.windows
+    const values = { window: names[worst.kind] ?? worst.kind, percent: String(Math.round(worst.percentUsed)) }
+    let answer = ''
+    try {
+      answer = await $.ui.ask(fill(t.agentAsk, values), { options: [t.agentYes, t.agentNo], header: 'usage-band' })
+    } catch {
+      /* dismissed: the agent does not start */
+    }
+    return answer === t.agentYes ? next(e) : { deny: fill(t.agentDenied, values) }
+  }).catch(($, e, next) => next(e)) // a band that fails never holds an agent back
+
+  on('command.run', { command: 'usage-band' }, async ($, e) => ({
+    text:
+      e.args.trim().toLowerCase() === 'setup'
+        ? await setup($, s, isInteractive)
+        : report(s, await read($, reading), lastWritten),
+    isTextDisplayOnly: true,
+  }))
+
+  // New figures arrive with each reply.
+  on('session.measure', async ($, e, next) => {
+    if (e.changed.includes('rateLimits')) wrote(await take($, s, e.rateLimits))
+    return next(e)
+  })
+
+  // The model can change with /model: read it again at the end of each turn.
+  on('turn.complete', async ($, e, next) => {
+    await refresh($, s, null, true)
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const r = await read($, reading)
+    if (e.props.hasSurvey || r === null) return next(e)
+    // No windows after a reply: this account has no plan limits to show.
+    if (r.windows.length === 0 && r.hasReplied) return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+    const isTerminal = e.surface === 'terminal'
+    const showLabel = isTerminal && s.label !== ''
+    const showModel = isTerminal && s.showModel && r.model !== ''
+    const color = (p: number) => (p >= s.alertAt ? 'error' : p >= s.warnAt ? 'warning' : 'success')
+    const names: Record<string, string> = t.names
+    const age = r.since !== null && r.windows.length > 0 ? t.ago(duration((await $.clock.now()) - r.since)) : ''
+
+    return (
+      <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+        {showLabel || showModel || r.isDemo ? (
+          <Box flexDirection="row" columnGap={1}>
+            {showLabel ? (
+              <Text
+                weight="bold"
+                color={DARK_BACKGROUNDS.includes(s.labelColor) ? 'white' : 'black'}
+                backgroundColor={s.labelColor}
+              >
+                {` ${s.label} `}
+              </Text>
+            ) : null}
+            {showModel ? <Text weight="bold">{r.model}</Text> : null}
+            {r.isDemo ? <Text dimColor>({t.demo})</Text> : null}
+          </Box>
+        ) : null}
+        {r.windows.length === 0 ? <Text dimColor>{t.waiting}</Text> : null}
+        {r.windows.map(w => {
+          const p = Math.round(w.percentUsed)
+          const full = notches(p)
+          const time = w.kind === 'five_hour' ? resetTime(w.resetsAt, t.locale) : ''
+          return (
+            <Box key={w.kind} flexDirection="row">
+              <Text dimColor>{(names[w.kind] ?? w.kind.replace(/_/g, ' ')) + ' '}</Text>
+              <Text color={color(p)}>{'▰'.repeat(full)}</Text>
+              <Text color="subtle">{'▱'.repeat(SEGMENTS - full)}</Text>
+              <Text color={color(p)} tabular>
+                {' ' + String(p).padStart(3) + '%'}
+              </Text>
+              {time ? <Text color="subtle">{' ↻ ' + time}</Text> : null}
+            </Box>
+          )
+        })}
+        {age ? <Text color="subtle">{age}</Text> : null}
+      </Box>
+    )
+  })
+}

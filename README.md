@@ -1,0 +1,262 @@
+# usage-band
+
+[![Tests](https://github.com/xKisho/usage-band/actions/workflows/test.yml/badge.svg)](https://github.com/xKisho/usage-band/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Your Claude Code usage limits in a row above the prompt, always in sight, and an optional guard that tells Claude to slow down before you run out.
+
+<!-- Screenshots go here: docs/terminal.png, docs/desktop.png, docs/vscode.png -->
+
+- **See the 5-hour and 7-day windows at a glance**, with the reset time, in the terminal, the desktop app's Code tab and VS Code. No need to open `/usage`.
+- **Let Claude know too.** From 70% the guard asks Claude for shorter plans, from 85% to wrap up, and it can ask you before an agent starts.
+- **Nothing leaves your machine.** The figures are the ones Claude Code already receives with each reply; the mod makes no network calls and never reads your credentials.
+
+## Quick start
+
+```
+claude plugin install usage-band --marketplace xKisho/usage-band
+```
+
+Then type `/usage-band setup` in a session and answer five questions. That is all; the rest of this page is for when you want more.
+
+## What it shows
+
+In the terminal:
+
+```
+[WORK] Opus 5.5  5h ▰▰▰▰▰▰▰▱▱▱  74% ↻ 18:00  7d ▰▰▰▰▱▱▱▱▱▱  41%
+```
+
+In the desktop app and VS Code, which already show the model and the account:
+
+```
+5h ▰▰▰▰▰▰▰▱▱▱  74% ↻ 18:00  7d ▰▰▰▰▱▱▱▱▱▱  41%
+```
+
+Each bar has ten notches, one for every full 10% of the window. A bar is green, and by default turns yellow at 70% and red at 85%. The time after the 5-hour bar is when that window resets, in your local time.
+
+The figures are the ones Claude Code already receives with each reply, the same ones a custom status line gets. Since they arrive with replies, the row says it is waiting until the first one, unless a state file another session of the same account wrote can stand in: then it shows those figures with their age.
+
+An optional guard (see "The limit guard") tells you, and Claude if you want, when a window crosses a threshold.
+
+## Requirements
+
+- A Claude Code version that runs mods (hooks modules). Tested with 2.1.346.
+- A Pro or Max subscription. With an API key there are no plan limits to show, and the row hides after the first reply.
+- Tested on Windows 11. Nothing in the mod depends on the system, so macOS and Linux should work too; if you try it there, an issue saying how it went is welcome.
+
+## Install
+
+At the prompt of a terminal session:
+
+```
+/plugin install usage-band --marketplace xKisho/usage-band
+```
+
+Answer `y` to add the marketplace, then pick a scope (the user scope loads it in every session). From a shell:
+
+```
+claude plugin install usage-band --marketplace xKisho/usage-band
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `xKisho/usage-band`, then Add plugin. A mod installed from a terminal at the user scope also loads in the desktop app's sessions.
+
+Then, in a session, type:
+
+```
+/usage-band setup
+```
+
+It asks five questions (language, the account tag, the state file, the guard, and the confirmation before agents) and writes your answers as `/config` would, all at once at the end: closing a question halfway changes nothing. It needs an interactive session. Colors, thresholds and the guard's texts stay in `/config`. With accounts that share one `settings.json`, the answers apply to all of them (see "More than one account").
+
+## Installing with Claude
+
+You can also ask Claude Code to do it, for example:
+
+> Install the usage-band mod from https://github.com/xKisho/usage-band and set it up for my accounts.
+
+If you are Claude, or another agent, installing this mod for someone:
+
+1. Ask before installing: a mod is code that runs in each of their sessions.
+2. Ask how they keep their accounts apart, using the cases under "More than one account": a single account, one configuration folder per account (and which folders), accounts that share one `settings.json`, or switching with `/login`. Ask too which language they want (`en` or `it`), whether they want a state file, and whether they want the guard (`notify` or `instruct`) and the confirmation before agents.
+3. Install it from each account that should show the band, with `CLAUDE_CONFIG_DIR` set as they set it to start that account, and pass their choices with `--config`. For example:
+
+   ```
+   claude plugin install usage-band --marketplace xKisho/usage-band --config label=auto --config "stateFile=~/.claude-usage/{account}.json"
+   ```
+
+   Options left out keep their defaults.
+4. If the accounts share one `settings.json`, they share the options too: use `label=auto`, or the environment variables under "More than one account". Show the user the lines before you change a shell profile or launcher, and change it only with their yes.
+5. The session that ran the install may not draw the band until the user runs `/reload-plugins` or starts a new session. Then ask them to type `/usage-band` in each account: it shows the folder, the label and the state file that account uses. If they would rather answer the questions themselves, they can type `/usage-band setup` instead of step 3's `--config` values.
+
+## Options
+
+Every option has a default, so the mod works with no setup. After an install Claude Code may list the options you did not pass as "not yet set": they take their defaults, and nothing more is needed. You can change them in `/config`, or from a shell, with the plugin's full id:
+
+```
+claude plugin configure usage-band@xkisho
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `language` | `en` | Labels in English (`5h`, `7d`) or Italian (`it`: `5h`, `7g`). |
+| `label` | empty | A tag shown first in the terminal, such as `WORK`. `auto` names it after the configuration folder (see below). Empty shows no tag. |
+| `labelColor` | `cyan` | Background of the tag: cyan, blue, green, magenta, yellow, red or gray. |
+| `showModel` | `true` | Shows the model's name in the terminal. |
+| `warnAt` | `70` | Percentage at which a bar turns yellow. |
+| `alertAt` | `85` | Percentage at which a bar turns red. |
+| `stateFile` | empty | Path of a JSON file to keep up to date with the latest figures. `~` is your home folder and `{account}` the account's name (see below). Empty writes nothing. |
+| `guard` | `off` | The limit guard: `off`, `notify` (a toast for you) or `instruct` (the toast and a note for Claude). See below. |
+| `guardWarnAt` | `70` | Percentage at which the guard asks for shorter plans. |
+| `guardStopAt` | `85` | Percentage at which the guard asks to wrap up. |
+| `guardWarnText` | empty | Your own text for the warning note; `{window}`, `{percent}` and `{reset}` are filled in. Empty uses the built-in one. |
+| `guardStopText` | empty | Your own text for the stop note, with the same placeholders. |
+| `guardAgents` | `off` | Asks you before an agent starts while a window is past a threshold: `warn`, `stop`, or `off`. |
+| `demo` | `false` | Shows made-up figures (74% and 41%) so you can try the look. It writes no state file. |
+
+## More than one account
+
+Claude Code does not tell a mod which account is signed in, so the band tells accounts apart by their configuration folder, the one `CLAUDE_CONFIG_DIR` points to, and by three environment variables. To see what a session uses, type `/usage-band`:
+
+```
+usage-band
+Configuration folder: /home/you/.claude-work (account: work)
+Label: WORK, blue (from the environment)
+State file: /home/you/.claude-usage/work.json (from the options), written by this session at 18:02
+Latest figures: 5h 74% · 7d 41%
+```
+
+The account's name comes from the folder: `.claude-work` is `work`, `.claude-studio` is `studio`, and the default `.claude` has none. Two option values use it. With `label` set to `auto`, the tag is that name in capitals (`WORK`), and the default folder shows no tag. In `stateFile`, `{account}` becomes that name, or `default` for the default folder.
+
+How you set things up depends on how your accounts are kept apart.
+
+### Each account has its own configuration folder
+
+This is the usual setup, and each folder keeps its own plugins and settings. Install the mod in each account, with `CLAUDE_CONFIG_DIR` set as you set it to start that account:
+
+```
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install usage-band --marketplace xKisho/usage-band
+```
+
+Then set the options in each account, from `/config` in one of its sessions. If your folders follow the `.claude-<name>` pattern, `label: auto` and a `stateFile` such as `~/.claude-usage/{account}.json` give the same result with the same values everywhere.
+
+### The accounts share one settings.json
+
+Some setups link the second folder's `settings.json` to the first one's, so both accounts share their settings, and the band's options with them. You have two ways to tell the accounts apart.
+
+The first works when the second folder follows the `.claude-<name>` pattern: set `label` to `auto` and put `{account}` in `stateFile`. The second account then shows its name, and the default one shows no tag.
+
+The second way gives you full control: set environment variables where you start the second account, and they win over the options.
+
+| Variable | Overrides |
+|---|---|
+| `USAGE_BAND_LABEL` | `label` (`auto` works here too) |
+| `USAGE_BAND_LABEL_COLOR` | `labelColor` (one of the listed colors) |
+| `USAGE_BAND_STATE_FILE` | `stateFile` |
+
+In PowerShell, for example in your profile:
+
+```powershell
+function claude-work {
+    $env:CLAUDE_CONFIG_DIR = "$HOME\.claude-work"
+    $env:USAGE_BAND_LABEL = "WORK"
+    $env:USAGE_BAND_LABEL_COLOR = "blue"
+    $env:USAGE_BAND_STATE_FILE = "~/.claude-usage/work.json"
+    claude @args
+}
+```
+
+PowerShell keeps these variables in the window after the function returns. If you start the other account from the same window, clear them first with `Remove-Item Env:USAGE_BAND_*`.
+
+In bash or zsh, in `~/.bashrc` or `~/.zshrc`:
+
+```sh
+claude-work() {
+  CLAUDE_CONFIG_DIR="$HOME/.claude-work" \
+  USAGE_BAND_LABEL=WORK \
+  USAGE_BAND_LABEL_COLOR=blue \
+  USAGE_BAND_STATE_FILE="~/.claude-usage/work.json" \
+  claude "$@"
+}
+```
+
+In cmd, as a `claude-work.cmd` file somewhere on your `PATH`:
+
+```bat
+@echo off
+setlocal
+set CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-work
+set USAGE_BAND_LABEL=WORK
+set USAGE_BAND_LABEL_COLOR=blue
+set USAGE_BAND_STATE_FILE=~/.claude-usage/work.json
+claude %*
+```
+
+The band reads the variables when the session starts.
+
+### Switching accounts with /login in one folder
+
+The band cannot tell these accounts apart: they share the folder, the options and the state file, so the file holds the figures of whichever account replied last. Give each account its own configuration folder if you need them separate.
+
+### The desktop app and VS Code
+
+Neither shows the tag. The band there shows the limits of the account the session runs on, and writes the state file of the folder it runs on, which `/usage-band` tells you.
+
+## The limit guard
+
+Off by default. With `guard` set, the band speaks once each time a window crosses a threshold, and again only after that window resets or drops back under:
+
+- from `guardWarnAt` (70%): keep plans short, and ask before long work or before starting agents;
+- from `guardStopAt` (85%): finish the step in progress and leave notes to pick it up again. If the window resets within 30 minutes, it suggests a pause until then instead;
+- the forecast: when the pace since the window's first reading would reach 100% before a reset that is less than five hours away, it suggests a shorter plan. It needs ten minutes and a rise of three points to measure a pace, so a 7-day window speaks only in its last hours.
+
+With `notify` you get a toast. With `instruct` you get the toast, and Claude gets the same text as a short note with its next request, plus one fixed line in its system prompt that says what the notes mean. The line is the same every turn, so it does not break the prompt cache. It is an instruction, not a block: Claude can still be asked to go on.
+
+Before the first reply the engine has no figures. If `stateFile` is set and the file was written by another session of the same configuration folder, the band and the guard use it, and the note says how old the figures are.
+
+`guardAgents` is the one hard stop, and it works with the guard off too: past its threshold, starting an agent opens a question, and the agent starts only if you say so. In a non-interactive run (`claude -p`, the SDK) nobody can answer, so it never asks there. If the mod itself fails, the agent starts.
+
+## The state file
+
+With `stateFile` set, the mod rewrites that file whenever new figures arrive, so a script or an agent can check your limits before starting long work:
+
+```json
+{
+  "updatedAt": "2026-12-13T16:05:12.000Z",
+  "label": "WORK",
+  "configDir": "/home/you/.claude-work",
+  "sessionId": "…",
+  "model": "Opus 5.5",
+  "fiveHour": { "usedPercent": 74, "resetsAt": "2026-12-13T17:00:00Z" },
+  "sevenDay": { "usedPercent": 41, "resetsAt": "2026-12-18T09:00:00Z" },
+  "windows": [
+    { "kind": "five_hour", "usedPercent": 74, "resetsAt": "2026-12-13T17:00:00Z" },
+    { "kind": "seven_day", "usedPercent": 41, "resetsAt": "2026-12-18T09:00:00Z" }
+  ]
+}
+```
+
+The file changes only while a session of that account is open, so check `updatedAt` before trusting it. A window Claude Code does not report is `null`.
+
+## Uninstall
+
+```
+claude plugin uninstall usage-band
+```
+
+## Development
+
+The mod is one hooks module, `hooks/register.tsx`, with its tests beside it. From the repository folder:
+
+```
+claude plugin validate .
+claude plugin test .
+```
+
+To try a change without installing it, start a session with `claude --plugin-dir <path to this folder>`. Claude Code writes the editor types into `.claude-plugin/types/` the first time it loads the mod; that folder is not in the repository.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how commits are written, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

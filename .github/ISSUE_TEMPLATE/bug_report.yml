@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in usage-band does not work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for the report. The output of `/usage-band` usually tells most of the story, so please include it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of /usage-band
+      description: Type `/usage-band` in the session where it happens and paste the answer. Remove anything you would rather not share.
+      render: text
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Terminal
+        - Desktop app
+        - VS Code
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `claude --version`, and the version of usage-band from `claude plugin list`.
+      placeholder: 2.1.346 (Claude Code), usage-band 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11, macOS 15, Ubuntu 24.04…
+    validations:
+      required: true

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Checks a commit message against the rules in CONTRIBUTING.md.
+# Usage: commit-msg <file with the message>. Git runs it with core.hooksPath set to .githooks.
+
+file="$1"
+first=$(sed -n '1p' "$file")
+second=$(sed -n '2p' "$file")
+
+# Messages git writes itself.
+case "$first" in
+  "Merge "* | "Revert \""* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+
+fail() {
+  echo "commit-msg: $1" >&2
+  echo "  first line: $first" >&2
+  echo "  see CONTRIBUTING.md, \"Commit messages\"" >&2
+  exit 1
+}
+
+types='feat|fix|docs|test|refactor|perf|ci|build|chore|style|revert'
+echo "$first" | grep -Eq "^($types)(\([a-z0-9-]+\))?!?: [^ ]" ||
+  fail "start with a type, such as \"feat: \" or \"fix(setup): \" ($(echo "$types" | sed 's/|/, /g'))"
+echo "$first" | grep -Eq '^[^:]+: [a-z0-9`/]' ||
+  fail "start the summary with a lowercase letter"
+[ "${#first}" -le 72 ] || fail "keep the first line within 72 characters (it has ${#first})"
+case "$first" in *.) fail "end the first line without a full stop" ;; esac
+[ -z "$second" ] || fail "leave a blank line after the first line"
+exit 0

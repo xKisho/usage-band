@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+
+## [0.3.0] - 2026-12-14
+
+First public release.
+
+### Added
+
+- A row above the prompt with the 5-hour and 7-day usage windows: ten-notch bars, the percentage used, and the 5-hour reset time in your local time. Green, then yellow from 70% and red from 85% (both configurable).
+- The terminal also shows an optional account tag and the current model; the desktop app and VS Code show the limits only, since they already show the rest.
+- English and Italian labels.
+- An optional state file with the latest figures, for scripts and agents that check your limits before long work.
+- Support for several accounts: the tag and the state file can follow the configuration folder (`label: auto`, `{account}`), or come from the `USAGE_BAND_*` environment variables.
+- `/usage-band`, which shows the folder, tag, state file, latest figures and guard a session runs with.
+- `/usage-band setup`, five questions that set the main options through `/config`.
+- The limit guard, off by default: a toast, and optionally a note for Claude, when a window crosses 70% or 85%; a pause suggestion when the window resets within 30 minutes; a forecast when the current pace would use up the window before it resets.
+- An optional confirmation before an agent starts while a window is past a threshold.
+- Demo figures, to try the look without real ones.
+
+[0.3.0]: https://github.com/xKisho/usage-band/releases/tag/v0.3.0

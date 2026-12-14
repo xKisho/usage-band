@@ -1,0 +1,14 @@
+{
+  "name": "xkisho",
+  "owner": {
+    "name": "xKisho"
+  },
+  "description": "Claude Code mods by xKisho",
+  "plugins": [
+    {
+      "name": "usage-band",
+      "source": "./",
+      "description": "Your Claude Code usage limits in a row above the prompt, in the terminal, the desktop app and VS Code"
+    }
+  ]
+}

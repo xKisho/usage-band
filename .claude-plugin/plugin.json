@@ -1,0 +1,127 @@
+{
+  "name": "usage-band",
+  "version": "0.3.0",
+  "description": "Your Claude Code usage limits (5-hour and 7-day windows) in a row above the prompt, in the terminal, the desktop app and VS Code",
+  "author": {
+    "name": "xKisho"
+  },
+  "homepage": "https://github.com/xKisho/usage-band",
+  "repository": "https://github.com/xKisho/usage-band",
+  "license": "MIT",
+  "keywords": [
+    "usage",
+    "rate limits",
+    "status",
+    "band"
+  ],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Language",
+      "description": "Language of the band's labels: en (5h, 7d) or it (5h, 7g).",
+      "options": [
+        "en",
+        "it"
+      ],
+      "default": "en"
+    },
+    "label": {
+      "type": "string",
+      "title": "Account label",
+      "description": "Optional tag shown first in the terminal, such as WORK. \"auto\" names it after the configuration folder: .claude-work shows WORK, the default .claude shows none. Empty: no tag. Each configuration folder keeps its own value; USAGE_BAND_LABEL overrides it.",
+      "default": ""
+    },
+    "labelColor": {
+      "type": "string",
+      "title": "Label color",
+      "description": "Background color of the account label. USAGE_BAND_LABEL_COLOR overrides it.",
+      "options": [
+        "cyan",
+        "blue",
+        "green",
+        "magenta",
+        "yellow",
+        "red",
+        "gray"
+      ],
+      "default": "cyan"
+    },
+    "showModel": {
+      "type": "boolean",
+      "title": "Show the model in the terminal",
+      "description": "Show the current model's name in the terminal. The desktop app and VS Code already show it, so the band leaves it out there.",
+      "default": true
+    },
+    "warnAt": {
+      "type": "number",
+      "title": "Warning threshold (%)",
+      "description": "From this percentage a window's bar turns yellow.",
+      "default": 70
+    },
+    "alertAt": {
+      "type": "number",
+      "title": "Alert threshold (%)",
+      "description": "From this percentage a window's bar turns red.",
+      "default": 85
+    },
+    "stateFile": {
+      "type": "string",
+      "title": "State file",
+      "description": "Optional path of a JSON file the band rewrites with the latest figures, for scripts or agents that check your limits. ~ is your home folder; {account} becomes the account name from the configuration folder (work for .claude-work, default for .claude). Empty: nothing is written. USAGE_BAND_STATE_FILE overrides it.",
+      "default": ""
+    },
+    "guard": {
+      "type": "string",
+      "title": "Limit guard",
+      "description": "Speaks once per threshold and window. off: nothing. notify: a toast for you. instruct: the toast, plus a short note Claude reads (keep plans short from the warning threshold, only wrap up from the stop one) and one fixed line in the system prompt that explains the notes. Before the first reply it uses the state file another session of the same account wrote, with its age.",
+      "options": [
+        "off",
+        "notify",
+        "instruct"
+      ],
+      "default": "off"
+    },
+    "guardWarnAt": {
+      "type": "number",
+      "title": "Guard: warning threshold (%)",
+      "description": "From this percentage the guard asks for shorter plans.",
+      "default": 70
+    },
+    "guardStopAt": {
+      "type": "number",
+      "title": "Guard: stop threshold (%)",
+      "description": "From this percentage the guard asks to wrap up, or to pause when the window resets within 30 minutes.",
+      "default": 85
+    },
+    "guardWarnText": {
+      "type": "string",
+      "title": "Guard: warning note",
+      "description": "Your own text for the warning note. {window}, {percent} and {reset} are filled in. Empty: the built-in text.",
+      "default": ""
+    },
+    "guardStopText": {
+      "type": "string",
+      "title": "Guard: stop note",
+      "description": "Your own text for the stop note, with the same placeholders. Empty: the built-in text.",
+      "default": ""
+    },
+    "guardAgents": {
+      "type": "string",
+      "title": "Guard: confirm before agents",
+      "description": "Asks you before an agent starts while a window is past a threshold. off: never. warn: from the warning threshold. stop: from the stop one. Works with the guard off too; never asks in a non-interactive run.",
+      "options": [
+        "off",
+        "warn",
+        "stop"
+      ],
+      "default": "off"
+    },
+    "demo": {
+      "type": "boolean",
+      "title": "Demo figures",
+      "description": "Show made-up figures (74% and 41%) to try the look. No state file is written while it is on.",
+      "default": false
+    }
+  }
+}
