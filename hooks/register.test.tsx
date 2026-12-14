@@ -552,6 +552,17 @@ test('the next request learns what the last ones took', { options: { estimate: t
   expect(g.contexts[2]?.[0]).toContain('Last 2 requests of this session: 5-hour +1 to +3 points (average 2), 7-day +0 points; 6 to 20 min each.')
 })
 
+test('a request that began with no figures is left out of the points', { options: { estimate: true } }, async ($, on) => {
+  const g = estimating(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await ask($)
+  await request($, g, 't1', 20, 43)
+  await ask($)
+  await request($, g, 't2', 6, 45)
+  await ask($)
+  expect(g.contexts[2]?.[0]).toContain('Last 2 requests of this session: 5-hour +2 points, 7-day +0 points; 6 to 20 min each.')
+})
+
 test('during long work Claude gets an update every two points', { options: { estimate: true } }, async ($, on) => {
   const g = estimating(on, [FIVE(40), SEVEN(57)])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })

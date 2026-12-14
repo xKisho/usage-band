@@ -338,11 +338,12 @@ function resetTime(iso: string | undefined, locale: string) {
   if (!iso) return ''
   const d = new Date(iso)
   if (isNaN(d.getTime())) return ''
-  try {
-    return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-  } catch {
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  }
+  return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+}
+
+// A window's name in the session's language; one the band does not know keeps its own, with spaces.
+function windowName(names: Record<string, string>, kind: string) {
+  return names[kind] ?? kind.replace(/_/g, ' ')
 }
 
 // "claude-opus-5-5[1m]" → "Opus 5.5"; any other name is kept as it is.
@@ -463,7 +464,6 @@ function duration(ms: number) {
 // in the session's language; `at` is when the figures were taken (earlier than now for the state file's).
 async function guardNotes($: EngineInterface, s: Settings, windows: readonly Window[], at: number) {
   const t = TEXTS[s.language]
-  const names: Record<string, string> = t.windows
   const now = await $.clock.now()
   const marks = { ...(await read($, guardMarks)) }
   const notes: string[] = []
@@ -479,7 +479,7 @@ async function guardNotes($: EngineInterface, s: Settings, windows: readonly Win
     const level = percent >= s.guardStopAt ? 2 : percent >= s.guardWarnAt ? 1 : 0
     const resetMs = resetsAt ? Date.parse(resetsAt) - now : NaN
     const values = {
-      window: names[w.kind] ?? w.kind.replace(/_/g, ' '),
+      window: windowName(t.windows, w.kind),
       percent: String(percent),
       reset: resetTime(resetsAt ?? undefined, t.locale),
       minutes: String(Math.max(1, Math.round(resetMs / 60_000))),
@@ -553,20 +553,23 @@ function resetWhen(iso: string | undefined, t: Texts, now: number) {
   return fill(t.resetOn, { day: new Date(at).toLocaleDateString(t.locale, { weekday: 'short' }), time })
 }
 
-// What recent requests took: a range of points per window, and a range of minutes.
+// What recent requests took: a range of points per window, and a range of minutes. A request with no
+// figures for a window (it began before any, or the window reset meanwhile) is left out of that window's points.
 function historyText(t: Texts, windows: readonly Window[], history: readonly RequestCost[]) {
-  if (history.length === 0) return t.historyNone
-  const names: Record<string, string> = t.windows
-  const costs = windows.map(w => {
-    const points = history.map(h => h.cost[w.kind] ?? 0)
+  const costs = windows.flatMap(w => {
+    const points = history.flatMap(h => h.cost[w.kind] ?? [])
+    if (points.length === 0) return []
     const min = Math.min(...points)
     const max = Math.max(...points)
     const avg = (points.reduce((a, b) => a + b, 0) / points.length).toLocaleString(t.locale, { maximumFractionDigits: 1 })
-    const window = names[w.kind] ?? w.kind
-    return min === max
-      ? fill(t.historyCostSame, { window, max: String(max) })
-      : fill(t.historyCost, { window, min: String(min), max: String(max), avg })
+    const window = windowName(t.windows, w.kind)
+    return [
+      min === max
+        ? fill(t.historyCostSame, { window, max: String(max) })
+        : fill(t.historyCost, { window, min: String(min), max: String(max), avg }),
+    ]
   })
+  if (costs.length === 0) return t.historyNone
   const minutes = history.map(h => Math.max(1, Math.round(h.ms / 60_000)))
   const min = Math.min(...minutes)
   const max = Math.max(...minutes)
@@ -579,12 +582,11 @@ function historyText(t: Texts, windows: readonly Window[], history: readonly Req
 
 // The note that comes with each request: what is left of each window, when it resets, and what recent requests took.
 function budgetNote(t: Texts, windows: readonly Window[], history: readonly RequestCost[], now: number) {
-  const names: Record<string, string> = t.windows
   const parts = windows.map(w => {
     const percent = Math.round(w.percentUsed)
     const when = resetWhen(w.resetsAt, t, now)
     return (
-      fill(t.budgetWindow, { window: names[w.kind] ?? w.kind, percent: String(percent), left: String(Math.max(0, 100 - percent)) }) +
+      fill(t.budgetWindow, { window: windowName(t.windows, w.kind), percent: String(percent), left: String(Math.max(0, 100 - percent)) }) +
       (when ? fill(t.budgetReset, { when }) : '')
     )
   })
@@ -612,12 +614,11 @@ async function progress($: EngineInterface, t: Texts, windows: readonly Window[]
   const same = windows.filter(w => start.percents[w.kind] !== undefined && start.resets[w.kind] === (w.resetsAt ?? null))
   const rose = same.some(w => Math.round(w.percentUsed) - (start.noted[w.kind] ?? 0) >= PROGRESS_STEP)
   if (!rose) return
-  const names: Record<string, string> = t.windows
   const now = await $.clock.now()
   const parts = same.map(w => {
     const percent = Math.round(w.percentUsed)
     return fill(t.progressWindow, {
-      window: names[w.kind] ?? w.kind,
+      window: windowName(t.windows, w.kind),
       percent: String(percent),
       rise: String(Math.max(0, percent - (start.percents[w.kind] ?? percent))),
     })
@@ -648,8 +649,7 @@ function report(s: Settings, r: Reading | null, lastWritten: Date | null) {
         : t.off
     }`,
   ]
-  const names: Record<string, string> = t.names
-  const figures = (r?.windows ?? []).map(w => `${names[w.kind] ?? w.kind} ${Math.round(w.percentUsed)}%`).join(' · ')
+  const figures = (r?.windows ?? []).map(w => `${windowName(t.names, w.kind)} ${Math.round(w.percentUsed)}%`).join(' · ')
   const age = r?.since ? ` (${t.ago(duration(Date.now() - r.since))})` : ''
   lines.push(`${t.figures}: ${figures ? figures + age : t.none}`)
   lines.push(
@@ -744,7 +744,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     isInteractive = e.isInteractive
     try {
-      s = await resolveSettings($, s)
+      s = await resolveSettings($, settingsFrom(options))
     } catch {
       /* no environment: keep the options */
     }
@@ -818,8 +818,7 @@ export const register: Register = (on, options) => {
     if (s.guardAgents === 'off' || !isInteractive || !r || r.isDemo || !worst || Math.round(worst.percentUsed) < limit) {
       return next(e)
     }
-    const names: Record<string, string> = t.windows
-    const values = { window: names[worst.kind] ?? worst.kind, percent: String(Math.round(worst.percentUsed)) }
+    const values = { window: windowName(t.windows, worst.kind), percent: String(Math.round(worst.percentUsed)) }
     let answer = ''
     try {
       answer = await $.ui.ask(fill(t.agentAsk, values), { options: [t.agentYes, t.agentNo], header: 'usage-band' })
@@ -868,7 +867,6 @@ export const register: Register = (on, options) => {
     const showLabel = isTerminal && s.label !== ''
     const showModel = isTerminal && s.showModel && r.model !== ''
     const color = (p: number) => (p >= s.alertAt ? 'error' : p >= s.warnAt ? 'warning' : 'success')
-    const names: Record<string, string> = t.names
     const age = r.since !== null && r.windows.length > 0 ? t.ago(duration((await $.clock.now()) - r.since)) : ''
 
     return (
@@ -895,7 +893,7 @@ export const register: Register = (on, options) => {
           const time = w.kind === 'five_hour' ? resetTime(w.resetsAt, t.locale) : ''
           return (
             <Box key={w.kind} flexDirection="row">
-              <Text dimColor>{(names[w.kind] ?? w.kind.replace(/_/g, ' ')) + ' '}</Text>
+              <Text dimColor>{windowName(t.names, w.kind) + ' '}</Text>
               <Text color={color(p)}>{'▰'.repeat(full)}</Text>
               <Text color="subtle">{'▱'.repeat(SEGMENTS - full)}</Text>
               <Text color={color(p)} tabular>

@@ -8,6 +8,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - Screenshots in the README: the terminal, the desktop app and VS Code (extension panel and integrated terminal).
 
+### Fixed
+
+- The estimate no longer counts 0 points for a request that began before any figures arrived, or whose window reset meanwhile: such a request is left out of that window's points, so the range and the average Claude gets are not pulled down.
+- A window the band does not know is named the same way in the row and in the notes to Claude.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
