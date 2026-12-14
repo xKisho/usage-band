@@ -4,14 +4,36 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-14
+
 ### Added
 
 - Screenshots in the README: the terminal, the desktop app and VS Code (extension panel and integrated terminal).
 
+### Changed
+
+- The estimate's note says how long until each reset ("resets at 23:20 (in 4 h)", rounded down), since Claude knows the date but not the time, and the age of figures taken from the state file.
+- Agents Claude starts together in one turn share one confirmation question instead of asking it once each. A yes holds for the rest of the turn; after a no, the next agent asks again.
+- A state file older than a week no longer stands in before the first reply.
+- After a reset, the row says it is waiting for new figures rather than for the first reply.
+- The CI installs the Claude Code version the README names (2.1.346) instead of the latest one.
+
 ### Fixed
 
+- A window whose reset time has passed is left out of the row, `/usage-band`, the agent confirmation and the estimate until new figures arrive, instead of showing the figures from before the reset.
 - The estimate no longer counts 0 points for a request that began before any figures arrived, or whose window reset meanwhile: such a request is left out of that window's points, so the range and the average Claude gets are not pulled down.
+- The estimate no longer counts the first request of a session from state file figures: those may be hours old, and the cost would take in all the use made elsewhere since.
+- Reset times are compared as instants, within a minute, not as text, so the same reset written another way does not look like a new window to the guard and the estimate.
+- New figures that arrive at the end of a turn are no longer overwritten with the ones before them.
+- A relative `stateFile`, from `/config`, the options or `USAGE_BAND_STATE_FILE`, goes under the home folder instead of each session's working folder. In `/usage-band setup`, a typed state file is taken only as a full path (starting with `~/`, `/` or a drive letter); anything else leaves the option as it was, and setup says so.
+- A `guardWarnAt` set above `guardStopAt` no longer makes the stop note speak after every reply: the warning threshold is held at the stop one.
+- An age of 90 to 119 minutes reads in minutes instead of being rounded to "2 h".
 - A window the band does not know is named the same way in the row and in the notes to Claude.
+- The `/usage-band` example in the README shows the Guard and Estimate lines.
+
+### Security
+
+- Figures read from the state file are taken only with a plain window name (letters and underscores) and a finite figure, so a changed file cannot put text into the notes Claude reads.
 
 ## [0.4.0] - 2026-12-14
 
@@ -46,6 +68,7 @@ First public release.
 - An optional confirmation before an agent starts while a window is past a threshold.
 - Demo figures, to try the look without real ones.
 
-[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/xKisho/usage-band/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/xKisho/usage-band/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/xKisho/usage-band/releases/tag/v0.3.0
