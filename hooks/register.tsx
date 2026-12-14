@@ -167,8 +167,10 @@ const TEXTS = {
 
 // The forecast needs this much time and this rise since the window's first reading, and looks only at a
 // reset this close: over a 7-day window a pace measured in minutes says nothing.
-const FORECAST_MIN_MS = 10 * 60_000
+// Just after a reset a few minutes of work look like a steep pace, hence the time and the floor.
+const FORECAST_MIN_MS = 30 * 60_000
 const FORECAST_MIN_RISE = 3
+const FORECAST_MIN_PERCENT = 25
 const FORECAST_HORIZON_MS = 5 * 3_600_000
 // Past the stop threshold, a reset this close turns "wrap up" into "pause".
 const RESET_SOON_MS = 30 * 60_000
@@ -419,7 +421,12 @@ async function guardNotes($: EngineInterface, s: Settings, windows: readonly Win
     } else if (level < 2 && !mark.hasForecast && resetMs > 0 && resetMs <= FORECAST_HORIZON_MS) {
       const elapsed = at - mark.baseAt
       const rise = percent - mark.basePercent
-      if (elapsed >= FORECAST_MIN_MS && rise >= FORECAST_MIN_RISE && percent + (rise / elapsed) * resetMs >= 100) {
+      if (
+        elapsed >= FORECAST_MIN_MS &&
+        rise >= FORECAST_MIN_RISE &&
+        percent >= FORECAST_MIN_PERCENT &&
+        percent + (rise / elapsed) * resetMs >= 100
+      ) {
         mark.hasForecast = true
         notes.push(fill(t.forecastNote, values))
       }

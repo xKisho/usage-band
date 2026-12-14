@@ -208,7 +208,7 @@ Off by default. With `guard` set, the band speaks once each time a window crosse
 
 - from `guardWarnAt` (70%): keep plans short, and ask before long work or before starting agents;
 - from `guardStopAt` (85%): finish the step in progress and leave notes to pick it up again. If the window resets within 30 minutes, it suggests a pause until then instead;
-- the forecast: when the pace since the window's first reading would reach 100% before a reset that is less than five hours away, it suggests a shorter plan. It needs ten minutes and a rise of three points to measure a pace, so a 7-day window speaks only in its last hours.
+- the forecast: when the pace since the window's first reading would reach 100% before a reset that is less than five hours away, it suggests a shorter plan. It needs half an hour of figures, a rise of three points and the window at 25% or more, so a few busy minutes right after a reset do not set it off, and a 7-day window speaks only in its last hours.
 
 With `notify` you get a toast. With `instruct` you get the toast, and Claude gets the same text as a short note with its next request, plus one fixed line in its system prompt that says what the notes mean. The line is the same every turn, so it does not break the prompt cache. It is an instruction, not a block: Claude can still be asked to go on.
 

@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- The guard's forecast no longer speaks just after a reset: it now waits for half an hour of figures and the window at 25% or more.
 - `/usage-band` says "none" for a missing account tag instead of "off" ("nessuna" in Italian).
 
 ## [0.3.0] - 2026-12-14

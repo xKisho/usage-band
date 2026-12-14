@@ -310,11 +310,24 @@ test('the forecast speaks once when the pace reaches 100% before the reset', { o
 
   await g.clock.advance(15 * MIN)
   await measure($, [{ kind: 'five_hour', percentUsed: 52, resetsAt: reset }])
-  expect(g.notes()).toEqual([expect.stringContaining('At the current pace the 5-hour limit (now 52%) reaches 100%')])
+  expect(g.notes()).toEqual([]) // 20 minutes: still too soon
+
+  await g.clock.advance(10 * MIN)
+  await measure($, [{ kind: 'five_hour', percentUsed: 54, resetsAt: reset }])
+  expect(g.notes()).toEqual([expect.stringContaining('At the current pace the 5-hour limit (now 54%) reaches 100%')])
 
   await g.clock.advance(10 * MIN)
   await measure($, [{ kind: 'five_hour', percentUsed: 60, resetsAt: reset }])
   expect(g.notes().length).toBe(1)
+})
+
+test('a steep start just after a reset gives no forecast while the window is low', { options: { guard: 'instruct' } }, async ($, on) => {
+  const reset = at(T0 + 5 * 60 * MIN)
+  const g = guarded(on, [{ kind: 'five_hour', percentUsed: 2, resetsAt: reset }])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await g.clock.advance(30 * MIN)
+  await measure($, [{ kind: 'five_hour', percentUsed: 12, resetsAt: reset }])
+  expect(g.notes()).toEqual([])
 })
 
 test('a slow pace over a 7-day window gives no forecast', { options: { guard: 'instruct' } }, async ($, on) => {
