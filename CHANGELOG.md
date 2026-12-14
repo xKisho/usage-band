@@ -4,6 +4,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-14
+
+### Changed
+
+- `/usage-band setup` offers the cost estimates as its first answer, marked as recommended. They stay off by default, since they change how Claude works.
+
+### Fixed
+
+- With the estimates on, a run where nobody can answer (`claude -p`, the SDK) no longer tells Claude to ask before large work, which would end the run with the work undone: it does what fits and says what it left out.
+
 ## [0.4.1] - 2026-12-14
 
 ### Added
@@ -68,7 +78,8 @@ First public release.
 - An optional confirmation before an agent starts while a window is past a threshold.
 - Demo figures, to try the look without real ones.
 
-[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/xKisho/usage-band/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/xKisho/usage-band/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/xKisho/usage-band/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/xKisho/usage-band/releases/tag/v0.3.0
