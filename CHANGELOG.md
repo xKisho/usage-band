@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Added
 
 - Cost estimates (`estimate`, off by default): with each request Claude gets what is left of each limit and what recent requests took in points and minutes, with updates during long work, so it can estimate larger work before starting, ask above `estimateAskAt` (20% of what is left), and keep to a budget given in words.
@@ -35,5 +37,6 @@ First public release.
 - An optional confirmation before an agent starts while a window is past a threshold.
 - Demo figures, to try the look without real ones.
 
-[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/xKisho/usage-band/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/xKisho/usage-band/releases/tag/v0.3.0
