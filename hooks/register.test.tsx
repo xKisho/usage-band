@@ -93,6 +93,40 @@ test(
   },
 )
 
+test('colors off: a black and white row, the label in reverse video', { options: { colors: false, label: 'WORK', labelColor: 'blue' } }, async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const label = await ui.find({ type: 'Text', text: /WORK/ })
+  expect(label?.props.inverse).toBe(true)
+  expect(label?.props.backgroundColor).toBe(undefined)
+  expect((await ui.find({ type: 'Text', text: /74%/ }))?.props.color).toBe(undefined)
+  expect((await ui.find({ type: 'Text', text: /▰/ }))?.props.color).toBe(undefined)
+  expect((await ui.find({ type: 'Text', text: /▱/ }))?.props.dimColor).toBe(true)
+  await ui.unmount()
+
+  const answer = await $.command.run({
+    command: 'usage-band',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 100 },
+  })
+  const text = 'text' in answer ? answer.text : ''
+  expect(text).toContain('Label: WORK (from the options)\n')
+  expect(text).toContain('Colors: off')
+})
+
+test('colors on by default', { options: { label: 'WORK', labelColor: 'blue' } }, async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /WORK/ }))?.props.backgroundColor).toBe('blue')
+  expect((await ui.find({ type: 'Text', text: /74%/ }))?.props.color).toBe('warning')
+  await ui.unmount()
+})
+
 test('/usage-band says "none" when there is no label', { options: { language: 'it' } }, async ($, on) => {
   engine(on, [])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -103,6 +137,7 @@ test('/usage-band says "none" when there is no label', { options: { language: 'i
     presentation: { isFullscreen: false, columns: 100 },
   })
   expect('text' in answer ? answer.text : '').toContain('Etichetta: nessuna')
+  expect('text' in answer ? answer.text : '').toContain('Colori: accesi')
 })
 
 test('demo figures write no file', { options: { demo: true, stateFile: '~/limits.json' } }, async ($, on) => {

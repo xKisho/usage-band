@@ -47,6 +47,12 @@
       ],
       "default": "cyan"
     },
+    "colors": {
+      "type": "boolean",
+      "title": "Colors",
+      "description": "Color the bars (green, yellow, red at the thresholds) and the account label. Off: the row is black and white, with the label in reverse video.",
+      "default": true
+    },
     "showModel": {
       "type": "boolean",
       "title": "Show the model in the terminal",
@@ -56,13 +62,13 @@
     "warnAt": {
       "type": "number",
       "title": "Warning threshold (%)",
-      "description": "From this percentage a window's bar turns yellow.",
+      "description": "From this percentage a window's bar turns yellow (with colors on).",
       "default": 70
     },
     "alertAt": {
       "type": "number",
       "title": "Alert threshold (%)",
-      "description": "From this percentage a window's bar turns red.",
+      "description": "From this percentage a window's bar turns red (with colors on).",
       "default": 85
     },
     "stateFile": {

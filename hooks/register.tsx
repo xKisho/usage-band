@@ -30,6 +30,7 @@ type Settings = {
   language: 'en' | 'it'
   label: string
   labelColor: string
+  hasColors: boolean
   showModel: boolean
   warnAt: number
   alertAt: number
@@ -66,6 +67,9 @@ const TEXTS = {
     stateFile: 'State file',
     off: 'off',
     noLabel: 'none',
+    colors: 'Colors',
+    colorsOn: 'on',
+    colorsOff: 'off',
     lastWritten: 'written by this session at',
     notYet: 'not written by this session yet',
     figures: 'Latest figures',
@@ -161,6 +165,9 @@ const TEXTS = {
     stateFile: 'File di stato',
     off: 'spento',
     noLabel: 'nessuna',
+    colors: 'Colori',
+    colorsOn: 'accesi',
+    colorsOff: 'spenti',
     lastWritten: 'scritto da questa sessione alle',
     notYet: 'non ancora scritto da questa sessione',
     figures: 'Ultimi dati',
@@ -270,6 +277,7 @@ function settingsFrom(options: PluginOptions): Settings {
     language: options.language === 'it' ? 'it' : 'en',
     label: text(options.label, '').trim(),
     labelColor: text(options.labelColor, 'cyan'),
+    hasColors: options.colors !== false,
     showModel: options.showModel !== false,
     warnAt: num(options.warnAt, 70),
     alertAt: num(options.alertAt, 85),
@@ -675,7 +683,7 @@ function report(s: Settings, r: Reading | null, lastWritten: Date | null, now: n
   const from = (src: Source) => (t.sources[src] ? ` (${t.sources[src]})` : '')
   const lines = [
     `${t.folder}: ${s.configDir} (${t.account}: ${s.account || t.noAccount})`,
-    `${t.label}: ${s.label ? `${s.label}, ${s.labelColor}${from(s.labelSource)}` : t.noLabel}`,
+    `${t.label}: ${s.label ? `${s.label}${s.hasColors ? `, ${s.labelColor}` : ''}${from(s.labelSource)}` : t.noLabel}`,
     `${t.stateFile}: ${
       s.statePath
         ? `${s.statePath}${from(s.stateSource)}, ${
@@ -683,6 +691,7 @@ function report(s: Settings, r: Reading | null, lastWritten: Date | null, now: n
           }`
         : t.off
     }`,
+    `${t.colors}: ${s.hasColors ? t.colorsOn : t.colorsOff}`,
   ]
   const figures = current(r?.windows ?? [], now).map(w => `${windowName(t.names, w.kind)} ${Math.round(w.percentUsed)}%`).join(' · ')
   const age = r?.since ? ` (${t.ago(duration(now - r.since))})` : ''
@@ -916,7 +925,10 @@ export const register: Register = (on, options) => {
     const isTerminal = e.surface === 'terminal'
     const showLabel = isTerminal && s.label !== ''
     const showModel = isTerminal && s.showModel && r.model !== ''
-    const color = (p: number) => (p >= s.alertAt ? 'error' : p >= s.warnAt ? 'warning' : 'success')
+    // Without colors the row keeps only bold and dim: the percentage says where a window stands.
+    const color = (p: number) =>
+      !s.hasColors ? undefined : p >= s.alertAt ? 'error' : p >= s.warnAt ? 'warning' : 'success'
+    const faint = s.hasColors ? { color: 'subtle' as const } : { dimColor: true }
     const now = await $.clock.now()
     const windows = current(r.windows, now)
     const age = r.since !== null && windows.length > 0 ? t.ago(duration(now - r.since)) : ''
@@ -928,8 +940,12 @@ export const register: Register = (on, options) => {
             {showLabel ? (
               <Text
                 weight="bold"
-                color={DARK_BACKGROUNDS.includes(s.labelColor) ? 'white' : 'black'}
-                backgroundColor={s.labelColor}
+                {...(s.hasColors
+                  ? {
+                      color: DARK_BACKGROUNDS.includes(s.labelColor) ? 'white' : 'black',
+                      backgroundColor: s.labelColor,
+                    }
+                  : { inverse: true })}
               >
                 {` ${s.label} `}
               </Text>
@@ -947,15 +963,15 @@ export const register: Register = (on, options) => {
             <Box key={w.kind} flexDirection="row">
               <Text dimColor>{windowName(t.names, w.kind) + ' '}</Text>
               <Text color={color(p)}>{'▰'.repeat(full)}</Text>
-              <Text color="subtle">{'▱'.repeat(SEGMENTS - full)}</Text>
+              <Text {...faint}>{'▱'.repeat(SEGMENTS - full)}</Text>
               <Text color={color(p)} tabular>
                 {' ' + String(p).padStart(3) + '%'}
               </Text>
-              {time ? <Text color="subtle">{' ↻ ' + time}</Text> : null}
+              {time ? <Text {...faint}>{' ↻ ' + time}</Text> : null}
             </Box>
           )
         })}
-        {age ? <Text color="subtle">{age}</Text> : null}
+        {age ? <Text {...faint}>{age}</Text> : null}
       </Box>
     )
   })
