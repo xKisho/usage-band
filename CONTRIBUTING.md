@@ -55,4 +55,4 @@ The same check runs on every pull request.
 
 ## Releases
 
-Each release gets an entry in [CHANGELOG.md](CHANGELOG.md), a version bump in `.claude-plugin/plugin.json`, and a `vX.Y.Z` tag.
+Each release gets an entry in [CHANGELOG.md](CHANGELOG.md), a version bump in `.claude-plugin/plugin.json`, the new tag in the README's "Pinning a version" example, and a `vX.Y.Z` tag.

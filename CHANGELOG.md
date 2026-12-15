@@ -4,6 +4,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- A `colors` option: set to `false`, the row is black and white, with the account tag in reverse video.
+- README: how to pin a release (`xKisho/usage-band#vX.Y.Z`), and what the guard and the estimates cost in tokens.
+
+### Changed
+
+- The tests run on Linux, macOS and Windows.
+
 ## [0.4.2] - 2026-12-14
 
 ### Changed

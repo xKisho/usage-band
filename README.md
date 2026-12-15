@@ -48,7 +48,7 @@ If the extension runs Claude Code in VS Code's terminal (`claudeCode.useTerminal
 
 The screenshots use the `demo` option, which shows sample figures and marks the row "(demo)".
 
-Each bar has ten notches, one for every full 10% of the window. A bar is green, and by default turns yellow at 70% and red at 85%. The time after the 5-hour bar is when that window resets, in your local time.
+Each bar has ten notches, one for every full 10% of the window. A bar is green, and by default turns yellow at 70% and red at 85% (with `colors` on). The time after the 5-hour bar is when that window resets, in your local time.
 
 The figures are the ones Claude Code already receives with each reply, the same ones a custom status line gets. Since they arrive with replies, the row says it is waiting until the first one, unless a state file another session of the same account wrote in the last week can stand in: then it shows those figures with their age. A window whose reset time has passed drops out of the row until new figures arrive.
 
@@ -58,7 +58,7 @@ An optional guard (see "The limit guard") tells you, and Claude if you want, whe
 
 - A Claude Code version that runs mods (hooks modules). Tested with 2.1.346.
 - A Pro or Max subscription. With an API key there are no plan limits to show, and the row hides after the first reply.
-- Tested on Windows 11. Nothing in the mod depends on the system, so macOS and Linux should work too; if you try it there, an issue saying how it went is welcome.
+- Tried by hand on Windows 11. The automated tests run on Linux, macOS and Windows with each change; if you use it on macOS or Linux, an issue saying how it went is welcome.
 
 ## Install
 
@@ -75,6 +75,19 @@ claude plugin install usage-band --marketplace xKisho/usage-band
 ```
 
 In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `xKisho/usage-band`, then Add plugin. A mod installed from a terminal at the user scope also loads in the desktop app's sessions.
+
+### Pinning a version
+
+The commands above follow the `main` branch: each `claude plugin update` brings the latest release. To stay on a release you have read, add the marketplace at its tag before installing:
+
+```
+claude plugin marketplace add xKisho/usage-band#v0.4.2
+claude plugin install usage-band@xkisho
+```
+
+Every release has a tag (`vX.Y.Z`), listed on the [releases page](https://github.com/xKisho/usage-band/releases) with its changes. To move to another release, remove the marketplace with `claude plugin marketplace remove xkisho` and add it again at the new tag.
+
+### First setup
 
 Then, in a session, type:
 
@@ -116,10 +129,11 @@ claude plugin configure usage-band@xkisho
 |---|---|---|
 | `language` | `en` | Labels in English (`5h`, `7d`) or Italian (`it`: `5h`, `7g`). |
 | `label` | empty | A tag shown first in the terminal, such as `WORK`. `auto` names it after the configuration folder (see below). Empty shows no tag. |
-| `labelColor` | `cyan` | Background of the tag: cyan, blue, green, magenta, yellow, red or gray. |
+| `labelColor` | `cyan` | Background of the tag: cyan, blue, green, magenta, yellow, red or gray. Ignored with `colors` off. |
+| `colors` | `true` | Colors the bars and the tag. `false` draws the row in black and white, with the tag in reverse video. |
 | `showModel` | `true` | Shows the model's name in the terminal. |
-| `warnAt` | `70` | Percentage at which a bar turns yellow. |
-| `alertAt` | `85` | Percentage at which a bar turns red. |
+| `warnAt` | `70` | Percentage at which a bar turns yellow (with `colors` on). |
+| `alertAt` | `85` | Percentage at which a bar turns red (with `colors` on). |
 | `stateFile` | empty | Path of a JSON file to keep up to date with the latest figures. `~` is your home folder and `{account}` the account's name (see below); a relative path goes under the home folder. Empty writes nothing. |
 | `guard` | `off` | The limit guard: `off`, `notify` (a toast for you) or `instruct` (the toast and a note for Claude). See below. |
 | `guardWarnAt` | `70` | Percentage at which the guard asks for shorter plans. |
@@ -254,6 +268,16 @@ To make that possible, the band gives Claude three things:
 - one fixed line in its system prompt that says what to do with them: before work with several steps or done on its own, estimate its cost and duration and say it in one line; ask before starting when the estimate is above `estimateAskAt` (20%) of what is left, or would not fit before the reset (in a run where nobody can answer, such as `claude -p` or the SDK, it does what fits and says what it left out); keep to a budget given in words.
 
 The estimate is Claude's judgment of how big the work is, measured against real figures. The limits move in whole points, so small requests show as +0, and the history needs a few requests before it says much. The figures are the account's, so work in another session of the same account counts too. The notes are a few dozen tokens each and do not break the prompt cache.
+
+## What it costs in tokens
+
+The row itself sends nothing to Claude. Three options add text to what Claude reads, all off by default:
+
+- `guard: instruct`: one fixed line in the system prompt, about 80 tokens, the same every turn so it stays in the prompt cache; then a note of about 30 tokens once per threshold and window, and one for the forecast.
+- `estimate: true`: one fixed line in the system prompt, about 190 tokens, cached the same way; then a note of about 60 tokens with each request you type, and one of about 30 tokens every two points during long work.
+- `guardAgents`: when you answer no before an agent starts, Claude gets one line of about 25 tokens saying why.
+
+These are estimates from the length of the English texts (about four characters a token). A Claude Code request usually carries tens of thousands of tokens of context, so the notes add well under 1% to it.
 
 ## The state file
 
