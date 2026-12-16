@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
 - A `colors` option: set to `false`, the row is black and white, with the account tag in reverse video.
@@ -87,7 +89,8 @@ First public release.
 - An optional confirmation before an agent starts while a window is past a threshold.
 - Demo figures, to try the look without real ones.
 
-[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/xKisho/usage-band/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/xKisho/usage-band/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/xKisho/usage-band/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/xKisho/usage-band/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/xKisho/usage-band/compare/v0.3.0...v0.4.0

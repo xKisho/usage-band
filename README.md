@@ -81,7 +81,7 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 The commands above follow the `main` branch: each `claude plugin update` brings the latest release. To stay on a release you have read, add the marketplace at its tag before installing:
 
 ```
-claude plugin marketplace add xKisho/usage-band#v0.4.2
+claude plugin marketplace add xKisho/usage-band#v0.5.0
 claude plugin install usage-band@xkisho
 ```
 

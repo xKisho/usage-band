@@ -1,6 +1,6 @@
 {
   "name": "usage-band",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Your Claude Code usage limits (5-hour and 7-day windows) in a row above the prompt, in the terminal, the desktop app and VS Code",
   "author": {
     "name": "xKisho"
